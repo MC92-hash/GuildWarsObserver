@@ -963,16 +963,17 @@ void ReplayWindow::DrawRibbonToolbar()
               "Deaths counted right after a resurrection, or caused by Death "
               "Pact Signet, are ignored and do not reduce morale.",
               hk.toggleMoralePanel),
-            T(Ico::Crown, "Aggressiveness", m_showLordDamagePanel,
+            T(Ico::Crown, "Lord damage", m_showLordDamagePanel,
               kArtLordDamage,
-              "Open the Aggressiveness panel: the 28:00 tiebreak score of each "
-              "team and who dealt the damage to each Guild Lord.\n"
-              "- If neither lord dies, the team with more aggressiveness at "
+              "Open the Lord damage panel: each guild's score for the 28:00 "
+              "decision and who dealt the damage to each Guild Lord.\n"
+              "- If neither lord dies, the guild with the higher score at "
               "28:00 wins\n"
-              "- Damage on the enemy lord, 20% under his Entourage, +20 per "
-              "blocked attack (+30 blind miss), -50 per enchantment or weapon spell "
-              "on your own lord (-300 while its Entourage is up)\n"
-              "- Hover any icon in the panel for the details",
+              "- Damage on the enemy lord, 20% within 10.5 s of his Entourage, "
+              "+30 per attack missed under Blind or a miss hex, -50 per "
+              "enchantment or weapon spell on your own lord (-300 near its "
+              "Entourage); blocks and life steal count nothing\n"
+              "- Hover any value in the panel for the details",
               hk.toggleLordDamage),
             T(Ico::LogList, "Combat Log", m_showCombatLog,
               kArtCombatLog,
