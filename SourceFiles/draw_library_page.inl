@@ -10,8 +10,8 @@
 // its final charcoal-and-gold sheet): a title row with Update matches and Spoiler-free, the search
 // with the All matches / Favorites switch, a row of filter menus, the match list with each team's
 // eight elite skills, and a sidebar with the selected match's facts, Replay match and both teams'
-// builds. Stats opens the match's Statistics page (draw_library_stats.inl, V48); Map the existing
-// full-width details (DrawMatchDetailPanel). Neither fits a 450 px sidebar.
+// builds. Stats opens the match's Statistics page (draw_library_stats.inl, V48); Map its Map page in
+// the same design (draw_library_map.inl). Neither fits a 450 px sidebar.
 //
 // Included by draw_replay_browser.cpp near its end, so this is the same translation unit: it reads
 // the browser's state (s_state) and calls its helpers directly. The legacy page (the table, the card
@@ -4202,7 +4202,17 @@ static void Draw(const std::vector<MatchMeta>& matches)
         return;
     }
 
-    // Map: the full-width details, until their Show list.
+    // Map: the match's Map page (draw_library_map.inl), in the Statistics page's design.
+    if (s_state.detailMaximised && validSel && s_state.detailTab == DetailTab_Map)
+    {
+        DrawMapPage(matches[s_state.selectedMatchIndex], wp, ws);
+        ImGui::End();
+        ImGui::PopStyleVar();   // FrameBorderSize
+        PopGlassTheme(themeColors);
+        return;
+    }
+
+    // Any other tab maximised: the legacy full-width details.
     if (s_state.detailMaximised && validSel)
     {
         ImGui::SetCursorScreenPos(wp);
@@ -4554,6 +4564,25 @@ bool LibraryStatsTest(const std::string& cmd)
     {
         s_state.detailTab = DetailTab_Stats;
         s_state.detailMaximised = true;
+        return true;
+    }
+    // The Map page: "map" opens it, "playhead:<s>", "trails:1|0", "names:1|0", "zoom:<z>,<u>,<v>".
+    if (verb == "map")
+    {
+        s_state.detailTab = DetailTab_Map;
+        s_state.detailMaximised = true;
+        return true;
+    }
+    if (verb == "playhead") { s_state.detailPlaying = false; s_state.detailPlayhead = (float)atof(arg.c_str()); return true; }
+    if (verb == "trails") { s_state.detailShowTrails = arg == "1"; return true; }
+    if (verb == "names") { s_state.detailShowNames = arg == "1"; return true; }
+    if (verb == "zoom")
+    {
+        float z = 1.0f, u = 0.5f, v = 0.5f;
+        if (sscanf_s(arg.c_str(), "%f,%f,%f", &z, &u, &v) < 1) return false;
+        s_state.detailMapZoom = std::clamp(z, 1.0f, 8.0f);
+        s_state.detailMapCenterU = u;
+        s_state.detailMapCenterV = v;
         return true;
     }
     if (verb == "lord")
