@@ -42,6 +42,24 @@ bool custom_file_info_changed = false;
 std::unordered_set<uint32_t> dat_compare_filter_result;
 
 static bool s_settingsOpen = false;
+// Opened by the discovery tour (its "Your files" step): shown from the top, closed by the tour.
+static bool s_settingsByTour = false;
+static bool s_settingsScrollTop = false;
+
+void draw_ui_show_settings_for_tour(bool show)
+{
+	if (show && !s_settingsOpen)
+	{
+		s_settingsOpen = true;
+		s_settingsByTour = true;
+		s_settingsScrollTop = true;
+	}
+	else if (!show && s_settingsByTour)
+	{
+		s_settingsOpen = false;
+		s_settingsByTour = false;
+	}
+}
 static bool s_licenceModalOpen = false;
 
 static void SettingsReplaySensitivityRow(const char* sliderId, const char* label, float* pStored)
@@ -131,7 +149,16 @@ static void draw_settings_window()
 		return;
 	}
 
+	if (s_settingsScrollTop)
+	{
+		ImGui::SetScrollY(0.0f);
+		s_settingsScrollTop = false;
+	}
+	if (!s_settingsOpen) s_settingsByTour = false;   // closed by its own button
+
 	// ──── Data Source Section ────────────────────────────────────
+	// The discovery tour's "Your files": from here to the end of File Paths.
+	const float tourFilesTop = ImGui::GetCursorScreenPos().y;
 	ImGui::SeparatorText("Data Source");
 
 	const std::string& mode = GuiGlobalConstants::storage_mode;
@@ -534,6 +561,13 @@ static void draw_settings_window()
 	if (!looksMessage.empty())
 		ImGui::TextWrapped("%s", looksMessage.c_str());
 	ImGui::Spacing();
+	{
+		const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+		const float top = std::max(tourFilesTop - 4.f, wp.y + ImGui::GetFrameHeight());
+		const float bottom = std::min(ImGui::GetCursorScreenPos().y, wp.y + ws.y - 2.f);
+		if (bottom > top)
+			tour::AnchorRect("settings.files", ImVec2(wp.x + 4.f, top), ImVec2(wp.x + ws.x - 4.f, bottom));
+	}
 	ImGui::SeparatorText("Replay Camera");
 	ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.f),
 		"Vertical field of view for match replay windows (applies immediately).");
@@ -1071,6 +1105,15 @@ void draw_ui(std::map<int, std::unique_ptr<DATManager>>& dat_managers, int& dat_
 			if (ImGui::BeginMenu("Help")) {
 				if (ImGui::MenuItem("Check for Updates"))
 					g_checkForUpdatesRequested = true;
+				// The discovery tour, again: the Library page only (the legacy layout has none).
+				const bool tourPage = GuiGlobalConstants::replay_library_legacy == 0;
+				if (ImGui::MenuItem("Take the tour again", nullptr, false, tourPage)) {
+					GuiGlobalConstants::app_screen = AppScreen::Library;
+					replay_browser_set_scout_mode(false);
+					tour::Start(tour::Tour::Library);
+				}
+				if (!tourPage && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+					ImGui::SetTooltip("The tour shows the Library page: Settings > Browser > Library page");
 				ImGui::Separator();
 				if (ImGui::MenuItem("Licence & Credits"))
 					s_licenceModalOpen = true;
@@ -1233,6 +1276,16 @@ void draw_ui(std::map<int, std::unique_ptr<DATManager>>& dat_managers, int& dat_
 
 	// Help menu modals
 	draw_licence_modal(&s_licenceModalOpen);
+
+	// The discovery tour, last: over everything on the Library page (ui/DiscoveryTour.h).
+	{
+		tour::Host host;
+		host.tour = tour::Tour::Library;
+		host.onScreen = GuiGlobalConstants::app_screen == AppScreen::Library && !replay_browser_scout_mode() &&
+			GuiGlobalConstants::replay_library_legacy == 0 && (!s_settingsOpen || s_settingsByTour) && !s_licenceModalOpen;
+		host.titleFont = ui::DisplayFont(18.f * std::max(1.f, ImGui::GetFontSize() / 15.f), kDisplayUiBold);
+		tour::Frame(host);
+	}
 
 	dat_manager_to_show_changed = dat_manager_to_show != initial_dat_manager_to_show;
 }

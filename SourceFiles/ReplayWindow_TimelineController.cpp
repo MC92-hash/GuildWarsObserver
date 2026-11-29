@@ -19,6 +19,7 @@
 #include "Parsers/BB9AnimationParser.h"
 #include "Parsers/FileReferenceParser.h"
 #include "ReplayWindow_Internal.h"
+#include "ui/DiscoveryTour.h"
 #include "../ThirdParty/nanosvg/nanosvg.h"
 #include "../ThirdParty/nanosvg/nanosvgrast.h"
 #include <d3dcompiler.h>
@@ -220,6 +221,7 @@ void ReplayWindow::DrawTimelineController()
     // the spoiler-free axis) it is the end, which reveals the match.
     ImGui::SetCursorScreenPos(ImVec2(trackX, y0));
     ImGui::InvisibleButton("##Scrub", ImVec2(trackW, 20.f * sf));
+    tour::AnchorLastItem("replay.bar.##Scrub");
     if (ImGui::IsItemActive())
     {
         float mouseX = ImGui::GetIO().MousePos.x;
@@ -286,6 +288,8 @@ void ReplayWindow::DrawTimelineController()
     auto Hot = [&](const char* name) {
         const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
         m_playBarHot.push_back({name, ImVec4(a.x, a.y, b.x, b.y)});
+        // ...and for the discovery tour, which points at the same buttons.
+        if (tour::Wanted()) tour::AnchorRect((std::string("replay.bar.") + name).c_str(), a, b);
     };
 
     auto Divider = [&](float dx) {

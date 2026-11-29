@@ -4,6 +4,7 @@
 #include "AssetBlacklist.h"
 #include "RunLog.h"
 #include "MapLightModel.h"
+#include "ui/DiscoveryTour.h"
 #include <chrono>
 #include "MatchRatings.h"
 #include "MatchNotes.h"
@@ -936,10 +937,11 @@ ReplayWindow* ReplayWindow::Create(HINSTANCE hInstance, const MatchMeta& match,
         MatchBookmarks::Get().SetBookmarks(folderName, entries);
     };
 
-    if (!s_clipSelfTestPath.empty())
+    if (!s_clipSelfTestPath.empty() || !s_tourShotDir.empty())
     {
-        // Off every monitor, visible and unfocused: the clip self-test needs a real view.
-        RECT r = {0, 0, 1280, 720};
+        // Off every monitor, visible and unfocused: the clip self-test needs a real view (the
+        // tour's pictures a larger one, the size of a common laptop screen).
+        RECT r = {0, 0, s_tourShotDir.empty() ? 1280 : 1600, s_tourShotDir.empty() ? 720 : 900};
         AdjustWindowRect(&r, GetWindowLong(rw->m_hwnd, GWL_STYLE), FALSE);
         SetWindowPos(rw->m_hwnd, HWND_BOTTOM, 20000, 20000, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
         ShowWindow(rw->m_hwnd, SW_SHOWNOACTIVATE);
@@ -7914,6 +7916,9 @@ void ReplayWindow::DrawImGuiOverlay()
             }
             DrawShareLinkMenuItems();
             ImGui::Separator();
+            if (ImGui::MenuItem("Take the replay tour", nullptr, false,
+                                !m_liveMode && m_loadingPhase == LoadingPhase::Ready))
+                tour::Start(tour::Tour::Replay, this);
             if (ImGui::MenuItem("Close Replay"))
             {
                 PostMessage(m_hwnd, WM_CLOSE, 0, 0);
@@ -8535,6 +8540,21 @@ void ReplayWindow::DrawImGuiOverlay()
 
     // Last, so the clip's box sits over every panel and its tag over the whole interface.
     DrawClipEditor();
+
+    // The discovery tour over all of it (ui/DiscoveryTour.h); never in a live (Trials) window.
+    {
+        ProcessTourShot();
+        tour::Host host;
+        host.tour = tour::Tour::Replay;
+        host.window = this;
+        host.onScreen = !m_liveMode && m_loadingPhase == LoadingPhase::Ready && !m_clipSelfTestShotPending;
+        host.isPlaying = m_replayCtx.isPlaying;
+        host.searchOpen = m_searchOpen;
+        host.spoilersHidden = SpoilersHidden();
+        host.playKey = ImGui::GetKeyName(static_cast<ImGuiKey>(ReplayHotkeys::Get().playPause));
+        host.titleFont = m_latoBold;
+        tour::Frame(host);
+    }
 
     ImGui::Render();
     // Highlights' clean screen leaves only what floats over the world and the moment cards.

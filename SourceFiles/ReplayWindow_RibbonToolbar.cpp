@@ -3,6 +3,7 @@
 #include "ReplayWindow_Internal.h"
 #include "GuiGlobalConstants.h"
 #include "ReplayHotkeys.h"
+#include "ui/DiscoveryTour.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -760,12 +761,14 @@ void ReplayWindow::DrawRibbonToolbar()
         m_searchSel       = 0;
     }
 
-    if (m_ribbonPinned || atEdge || overStrip || m_ribbonMoreOpen || SearchKeepsRibbonOpen())
+    // The discovery tour points at the ribbon's buttons: it stays open while the tour runs.
+    const bool tourHolds = tour::RunningHere(tour::Tour::Replay, this);
+    if (m_ribbonPinned || atEdge || overStrip || m_ribbonMoreOpen || SearchKeepsRibbonOpen() || tourHolds)
         m_ribbonIdleTimer = 0.f;
     else
         m_ribbonIdleTimer += dt;
 
-    const float target = (m_ribbonPinned || m_ribbonIdleTimer < kIdleHideSec) ? 1.f : 0.f;
+    const float target = (m_ribbonPinned || tourHolds || m_ribbonIdleTimer < kIdleHideSec) ? 1.f : 0.f;
     m_ribbonReveal += (target - m_ribbonReveal) * std::min(1.f, dt * kAnimRate);
     if (std::abs(target - m_ribbonReveal) < 0.002f)
         m_ribbonReveal = target;
@@ -1280,11 +1283,17 @@ void ReplayWindow::DrawRibbonToolbar()
                     m_searchEntries.push_back(std::move(e));
                 }
 
+                if (tour::Wanted())
+                    tour::AnchorRect((std::string("replay.ribbon.") + it.name).c_str(), tl, br);
+
                 ImGui::PopID();
                 x = br.x + kIconGap;
             }
 
             const float gx1 = x - kIconGap;
+            if (tour::Wanted())
+                tour::AnchorRect((std::string("replay.ribbon.group.") + g.caption).c_str(),
+                                 ImVec2(gx0, rowY), ImVec2(gx1, capY + kCaptionPx));
 
             // Caption, centred beneath its own group.
             ImVec2 ts = font->CalcTextSizeA(kCaptionPx, FLT_MAX, 0.f, g.caption);

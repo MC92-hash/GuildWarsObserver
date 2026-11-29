@@ -3,6 +3,7 @@
 #include "GuiGlobalConstants.h"
 #include "TextureCache.h"
 #include "ui_kit.h"
+#include "DiscoveryTour.h"
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
@@ -319,6 +320,9 @@ static AppTab draw_app_ribbon(AppTab current)
                     ImVec2(mx.x - 3.f * s, mx.y - 2.f * s), ivory, 1.f, 0, 1.f * s);
             ImGui::PopID();
         }
+        // The discovery tour's first step: the four public tabs (never the developer build's Trials).
+        tour::AnchorRect("app.tabs", ImVec2(l.navX, 8.f * s),
+            ImVec2(l.navX + std::min(kAppTabCount, 4) * l.tabWidth, ruleY - 3.f * s));
     }
     ImGui::End();
     ImGui::PopStyleColor();

@@ -38,6 +38,7 @@
 #include <imgui_internal.h>
 
 #include "ui/ui_kit.h"
+#include "ui/DiscoveryTour.h"
 
 // ─── The shared UI kit ───────────────────────────────────────────────
 //
@@ -1268,7 +1269,7 @@ static void DrawShareMatchButton(const MatchMeta& m, float width)
         }
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", canShare ? "Copy a link to this match. Paste it in Discord: a click opens it in GW Observer."
+        ImGui::SetTooltip("%s", canShare ? "Copy a link to this match. Share it anywhere: a click on it opens the match in GW Observer."
                                          : UrlProtocol::kNotPublishedTip);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -10445,6 +10446,45 @@ void draw_replay_browser(ReplayLibrary& library)
             RunLog::Line("replay browser: drawing nothing - the library is %s",
                          library.IsLoaded() ? "loaded but holds no matches"
                                             : "not scanned yet");
+        }
+        // [2026-11-29] Scanned and empty: say so, rather than a blank page (a first launch, before
+        // the first download lands). The discovery tour waits for a match, so it is not offered here.
+        if (library.IsLoaded() && !s_state.tournamentMode)
+        {
+            const ImGuiViewport* vp = ImGui::GetMainViewport();
+            const float top = GuiGlobalConstants::ContentTop();
+            const float s = std::max(1.0f, ImGui::GetFontSize() / 15.0f);
+            const bool cloud = GuiGlobalConstants::storage_mode != "local";
+            const char* title = "No matches yet";
+            const char* body = cloud ? "Matches appear here as soon as they are downloaded."
+                                     : "Matches appear here once your match folder holds some.";
+            ImGui::SetNextWindowPos(ImVec2(vp->Pos.x, vp->Pos.y + top));
+            ImGui::SetNextWindowSize(ImVec2(vp->Size.x, vp->Size.y - top));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+            if (ImGui::Begin("##library_empty", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus))
+            {
+                ImFont* tf = ui::DisplayFont(22.0f * s, kDisplayUiBold);
+                const ImVec2 ts = tf->CalcTextSizeA(tf->FontSize, FLT_MAX, 0.0f, title);
+                const ImVec2 bs = ImGui::CalcTextSize(body);
+                const float cx = vp->Pos.x + vp->Size.x * 0.5f;
+                float y = vp->Pos.y + top + (vp->Size.y - top) * 0.38f;
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->AddText(tf, tf->FontSize, ImVec2(std::floor(cx - ts.x * 0.5f), y), ImGui::ColorConvertFloat4ToU32(ui::kColorText), title);
+                y += ts.y + 8.0f * s;
+                dl->AddText(ImVec2(std::floor(cx - bs.x * 0.5f), y), ImGui::ColorConvertFloat4ToU32(ui::kColorTextDim), body);
+                y += bs.y + 18.0f * s;
+                if (cloud)
+                {
+                    const char* label = "Update matches";
+                    const float bw = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                    ImGui::SetCursorScreenPos(ImVec2(std::floor(cx - bw * 0.5f), y));
+                    if (ui::PrimaryButton(label))
+                        g_refreshMatchIndex = true;
+                }
+            }
+            ImGui::End();
+            ImGui::PopStyleColor();
         }
         return;
     }
