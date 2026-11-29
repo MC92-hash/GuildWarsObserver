@@ -9212,7 +9212,7 @@ static void DrawMapTeamColumn(const MatchMeta& m, const char* partyId, ImVec2 po
             // Dead at the playhead, by the analysis' position track.
             bool dead = false;
             for (const auto& ap : s_analysis.players)
-                if (ap.name == name)
+                if (SanitizePlayerName(ap.name) == name)   // the track keeps the encoded name
                 {
                     const int idx = (int)std::floor(t) + s_analysis.gateSeconds;
                     if (idx >= 0 && (size_t)idx * 4 + 3 < ap.pos.size()) dead = ap.pos[(size_t)idx * 4 + 3] == 1;
@@ -9681,6 +9681,24 @@ static void DrawStatsTab(const MatchMeta& m)
     ImGui::EndChild();
 }
 
+// The Map's clock: a playhead left outside the interval (the interval moved) starts over, the
+// replay's keys move it, and it plays on inside the interval. Shared with the Map page
+// (draw_library_map.inl).
+static void TickMapPlayback(float fromT, float toT)
+{
+    float& t = s_state.detailPlayhead;
+    if (t < fromT || t > toT) t = fromT;
+    HandleMapTabHotkeys(fromT, toT);
+    if (s_state.detailPlaying)
+    {
+        t += ImGui::GetIO().DeltaTime * s_state.detailPlaySpeed;
+        if (t >= toT) { t = toT; s_state.detailPlaying = false; }
+    }
+}
+
+static int DrawMapCanvas(const MapPicture& pic, ImVec2 o, ImVec2 size, float t, float fromT,
+                         int highlightAgent, float rounding);   // below
+
 static void DrawMapTab(const MatchMeta& m)
 {
     const auto& job = s_analysis;
@@ -9694,15 +9712,7 @@ static void DrawMapTab(const MatchMeta& m)
     const float fromT = s_state.detailIntervalFrom * span - pre;
     const float toT   = s_state.detailIntervalTo * span - pre;
     float& t = s_state.detailPlayhead;
-
-    // Playback inside the interval; a playhead left outside it (the interval moved) starts over.
-    if (t < fromT || t > toT) t = fromT;
-    HandleMapTabHotkeys(fromT, toT);
-    if (s_state.detailPlaying)
-    {
-        t += ImGui::GetIO().DeltaTime * s_state.detailPlaySpeed;
-        if (t >= toT) { t = toT; s_state.detailPlaying = false; }
-    }
+    TickMapPlayback(fromT, toT);
 
     // ── The map area: the picture's own shape, as large as the tab allows above the play bar ──
     EnsureTextureBasePath();
@@ -9730,7 +9740,6 @@ static void DrawMapTab(const MatchMeta& m)
     const ImVec2 areaAt = ImGui::GetCursorScreenPos();
     const ImVec2 o(areaAt.x + std::max(0.0f, (avail.x - drawW) * 0.5f), areaAt.y + 2.0f);
     const ImVec2 e(o.x + drawW, o.y + drawH);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
     if (showTeams)
     {
         DrawMapTeamColumn(m, "1", ImVec2(o.x - colGap - colW, o.y), ImVec2(colW, areaH), skillSz, nameW, t);
@@ -9744,7 +9753,22 @@ static void DrawMapTab(const MatchMeta& m)
         ImGui::SetCursorScreenPos(barAt);
         ImGui::Dummy(ImVec2(avail.x, kMapPlayBarH + 4.0f));
     }
+    DrawMapCanvas(pic, o, ImVec2(drawW, drawH), t, fromT, -1, 0.0f);
+}
+
+// The match from above at the playhead, inside o..o+size: the picture (the wheel zooms, a drag
+// pans, a double-click resets), the map objects, the NPCs, the trails since fromT, the players,
+// the flags and bundles - the replay minimap's rules. highlightAgent is ringed in gold. Returns the
+// agent of the player under the mouse, -1 for none. Leaves the cursor where it found it.
+static int DrawMapCanvas(const MapPicture& pic, ImVec2 o, ImVec2 size, float t, float fromT,
+                         int highlightAgent, float rounding)
+{
+    const auto& job = s_analysis;
+    const int pre = job.gateSeconds;
+    const float drawW = size.x, drawH = size.y;
+    const ImVec2 e(o.x + drawW, o.y + drawH);
     const ImVec2 afterMap = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
 
     // Zoom and pan. The view is the part of the picture between uv0 and uv1.
     float& zoom = s_state.detailMapZoom;
@@ -9785,10 +9809,10 @@ static void DrawMapTab(const MatchMeta& m)
     if (pic.loaded)
     {
         if (ImTextureID tex = GetTextureCache().GetTexture(pic.png))
-            dl->AddImage(tex, o, e, uv0, uv1);
+            dl->AddImageRounded(tex, o, e, uv0, uv1, IM_COL32_WHITE, rounding);
     }
     else
-        dl->AddRect(o, e, ImGui::GetColorU32(kColorBorder), 4.0f);
+        dl->AddRect(o, e, ImGui::GetColorU32(kColorBorder), std::max(4.0f, rounding));
 
     // Without a picture the positions still show, fitted to the area the players covered, on
     // the two widest axes of the recording.
@@ -10021,6 +10045,12 @@ static void DrawMapTab(const MatchMeta& m)
                 dl->AddCircleFilled(c, 5.5f, IM_COL32(0, 0, 0, 180));
                 dl->AddCircleFilled(c, 4.5f, teamCol);
             }
+            if (highlightAgent >= 0 && p.agent == highlightAgent)
+            {
+                // The player under the mouse in a roster beside the map.
+                dl->AddCircle(c, playerR + 5.0f, IM_COL32(0, 0, 0, 170), 0, 4.0f);
+                dl->AddCircle(c, playerR + 5.0f, IM_COL32(226, 194, 106, 255), 0, 2.0f);
+            }
 
             if (s_state.detailShowNames)
             {
@@ -10096,6 +10126,7 @@ static void DrawMapTab(const MatchMeta& m)
         dl->AddText(font, labelFs, lp, teamCol, hovered->name.c_str());
     }
     dl->PopClipRect();
+    return hovered && ImGui::IsMouseHoveringRect(o, e) ? hovered->agent : -1;
 }
 
 static void DrawMatchDetailPanel(const MatchMeta& m, bool fillRemaining)

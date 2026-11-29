@@ -380,9 +380,10 @@ static void LeaveStatsPage(int tab)
     if (tab == DetailTab_Overview) s_state.detailMaximised = false;
 }
 
-// The breadcrumb, the hall's picture, both guilds, the facts, Replay match, and the page's tabs.
-// Returns the y under the tabs' rule.
-static float DrawMatchHeading(ImDrawList* dl, const MatchMeta& m, float x0, float x1, float y)
+// The breadcrumb, the hall's picture, both guilds, the facts, Replay match, and the page's tabs,
+// `activeTab` lit (DetailTab_Stats or DetailTab_Map: the Map page, draw_library_map.inl, wears the
+// same heading). Returns the y under the tabs' rule.
+static float DrawMatchHeading(ImDrawList* dl, const MatchMeta& m, float x0, float x1, float y, int activeTab = DetailTab_Stats)
 {
     const bool hidden = ResultHidden(m);
 
@@ -396,9 +397,11 @@ static float DrawMatchHeading(ImDrawList* dl, const MatchMeta& m, float x0, floa
         float x = x0 + TextW(tl, "\xE2\x80\xB9 Back to match library") + Px(14);
         Text(dl, tc, ImVec2(x, y + (h - LineH(11)) * 0.5f), v48::Crumb, "/");
         x += TextW(tc, "/") + Px(14);
-        Text(dl, tc, ImVec2(x, y + (h - LineH(11)) * 0.5f), v48::Crumb, "Match statistics");
+        const bool onMap = activeTab == DetailTab_Map;
+        Text(dl, tc, ImVec2(x, y + (h - LineH(11)) * 0.5f), v48::Crumb, onMap ? "Match map" : "Match statistics");
         const Type tr = T(10);
-        TextRight(dl, tr, x1, y + (h - LineH(10)) * 0.5f, v48::Crumb, "Recorded analysis from this match");
+        TextRight(dl, tr, x1, y + (h - LineH(10)) * 0.5f, v48::Crumb,
+                  onMap ? "Every player's recorded position, second by second" : "Recorded analysis from this match");
         y += h;
     }
     y += Px(15);
@@ -481,7 +484,7 @@ static float DrawMatchHeading(ImDrawList* dl, const MatchMeta& m, float x0, floa
         float x = x0;
         for (const Tab& tab : tabs)
         {
-            const bool active = tab.tab == DetailTab_Stats;
+            const bool active = tab.tab == activeTab;
             const bool locked = hidden && tab.tab == DetailTab_Map;
             const float w = TextW(t, tab.label);
             ImGui::SetCursorScreenPos(ImVec2(x, y));
@@ -497,6 +500,7 @@ static float DrawMatchHeading(ImDrawList* dl, const MatchMeta& m, float x0, floa
                 ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                 ImGui::SetTooltip("%s", locked ? "The map replay is hidden in spoiler-free mode"
                                         : tab.tab == DetailTab_Overview ? "Both teams' builds, beside the match list"
+                                        : tab.tab == DetailTab_Stats    ? "The match's indicators, player by player"
                                                                          : "The match on the map, full width");
             }
             if (clicked && !active && !locked) LeaveStatsPage(tab.tab);
@@ -2198,10 +2202,10 @@ static float BreakdownGeneric(ImDrawList* dl, StatsFrame& f, const StatsTable::I
     return ContextNote(dl, x, w, y + Px(8), note);
 }
 
-// The player's bar: eight 34 px icons, 2 apart, in the order the Library's builds show them.
-static void DrawInspectorBar(ImDrawList* dl, const MatchMeta& m, const PlayerMeta* p, ImVec2 pos)
+// The player's bar: eight icons (34 px by default), 2 apart, in the order the Library's builds show them.
+static void DrawInspectorBar(ImDrawList* dl, const MatchMeta& m, const PlayerMeta* p, ImVec2 pos, float cellCss = 34.0f)
 {
-    const float cell = Px(34), gap = Px(2);
+    const float cell = Px(cellCss), gap = Px(2);
     std::vector<int> skills;
     const SkillDatabaseView& view = GetMatchSkillView(m);
     if (p && !p->used_skills.empty())
@@ -2534,6 +2538,7 @@ static void DrawStatsCentered(ImDrawList* dl, float x0, float x1, float y, const
 }
 
 #include "draw_library_lord.inl"
+#include "draw_library_map.inl"
 
 static void DrawStatsPage(const MatchMeta& m, ImVec2 wp, ImVec2 ws)
 {
