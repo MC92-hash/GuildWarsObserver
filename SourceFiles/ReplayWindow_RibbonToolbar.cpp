@@ -5,6 +5,7 @@
 #include "ReplayHotkeys.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -750,7 +751,16 @@ void ReplayWindow::DrawRibbonToolbar()
     const bool overStrip = mouseInX && io.MousePos.y >= origin.y
                                     && io.MousePos.y <= origin.y + curH + 2.f;
 
-    if (m_ribbonPinned || atEdge || overStrip || m_ribbonMoreOpen)
+    // Ctrl+F, as in any Windows app: the search field (the ribbon opens to show it).
+    if (io.KeyCtrl && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_F, false))
+    {
+        if (!m_searchOpen) m_searchOpenTime = ImGui::GetTime();
+        m_searchOpen      = true;
+        m_searchWantFocus = true;
+        m_searchSel       = 0;
+    }
+
+    if (m_ribbonPinned || atEdge || overStrip || m_ribbonMoreOpen || SearchKeepsRibbonOpen())
         m_ribbonIdleTimer = 0.f;
     else
         m_ribbonIdleTimer += dt;
@@ -1142,6 +1152,9 @@ void ReplayWindow::DrawRibbonToolbar()
         float x = origin.x + kEdgePad;
         int   uid = 0;
 
+        // Every button is republished to the search bar with its rect (ReplayWindow_Search.cpp).
+        m_searchEntries.clear();
+
         for (size_t gi = 0; gi < groups.size(); gi++)
         {
             const Group& g = groups[gi];
@@ -1239,6 +1252,33 @@ void ReplayWindow::DrawRibbonToolbar()
                     }
                 }
 
+                if (it.isMore)
+                {
+                    auto addPref = [&](const char* n, bool& f, const char* d)
+                    {
+                        SearchEntry e;
+                        e.name = n; e.where = g.caption; e.desc = d;
+                        e.get = [&f] { return f; };
+                        e.run = [&f] { f = true; };
+                        e.hasRect = true; e.rectMin = tl; e.rectMax = br;
+                        m_searchEntries.push_back(std::move(e));
+                    };
+                    addPref("Interface Preferences", m_showInterfacePrefs, "Camera, mouse, effects and overlay options.");
+                    addPref("Graphics Preferences",  m_showGraphicsPrefs,  "Map light, shadows, bloom and performance.");
+                    addPref("Shortcuts",             m_showShortcutPreferences, "The keyboard shortcuts.");
+                }
+                else
+                {
+                    SearchEntry e;
+                    e.name = it.name; e.where = g.caption; e.desc = it.desc;
+                    e.get = it.get; e.run = it.toggle; e.shortcut = it.shortcut;
+                    // The button lights for the lasers drawn, but opens their panel.
+                    if (std::strcmp(it.name, "Skill Lasers") == 0)
+                        e.get = [this] { return m_showLaserPanel; };
+                    e.hasRect = true; e.rectMin = tl; e.rectMax = br;
+                    m_searchEntries.push_back(std::move(e));
+                }
+
                 ImGui::PopID();
                 x = br.x + kIconGap;
             }
@@ -1260,6 +1300,11 @@ void ReplayWindow::DrawRibbonToolbar()
                 x = gx1 + kGroupGap;
             }
         }
+
+        // Search field in the free space between the last group and the pin.
+        AddSearchExtras(m_searchEntries);
+        DrawReplaySearch(x + kGroupGap * 1.5f, origin.x + width - kEdgePad - kIconBox - kGroupGap * 2.f,
+                         rowY, kIconBox, contentA, interact);
 
         // Pin, right-aligned. Uses the game's own button plate, which already
         // carries hover/pressed states. Sideways pin = auto-hide; upright = held open.
