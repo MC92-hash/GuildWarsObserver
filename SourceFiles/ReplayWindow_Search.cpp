@@ -39,7 +39,7 @@ namespace
         { "Agent Names",           'P', "agent names, names, labels" },
         // Combat & stats
         { "Morale",                'P', "morale, death penalty, dp" },
-        { "Aggressiveness",        'P', "aggressiveness, lord damage, lord, 28 min" },
+        { "Lord damage",           'P', "lord damage, aggressiveness, lord, 28 min, tiebreak" },
         { "Combat Log",            'P', "combat log, log, events" },
         { "Stats",                 'P', "stats, statistics, kills" },
         { "Breakdown",             'P', "breakdown, damage, healing" },
@@ -378,7 +378,7 @@ void ReplayWindow::DrawReplaySearch(float x0, float x1, float rowY, float rowH, 
     }
     else
     {
-        static const char* kDefaults[] = { "Aggressiveness", "Range Rings", "Breakdown" };
+        static const char* kDefaults[] = { "Lord damage", "Range Rings", "Breakdown" };
         std::vector<std::string> names = m_searchRecent;
         if (names.empty()) names.assign(std::begin(kDefaults), std::end(kDefaults));
         for (const auto& n : names)

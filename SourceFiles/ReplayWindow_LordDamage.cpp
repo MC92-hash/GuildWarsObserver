@@ -98,7 +98,7 @@ void ReplayWindow::DrawLordDamagePanel()
     ImGui::SetNextWindowSizeConstraints(ImVec2(600, 100), ImVec2(900, FLT_MAX));
     m_panelLayout.ApplyPosition("lord_damage");
 
-    if (!ImGui::Begin("Aggressiveness##lord_dmg", &m_showLordDamagePanel,
+    if (!ImGui::Begin("Lord damage##lord_dmg", &m_showLordDamagePanel,
             ImGuiWindowFlags_AlwaysAutoResize))
     {
         m_panelLayout.TrackWindow("lord_damage");
@@ -122,8 +122,6 @@ void ReplayWindow::DrawLordDamagePanel()
 
     const ImU32 cLabel   = IM_COL32(0x70, 0x7d, 0x88, 255);
     const ImU32 cWhite   = IM_COL32(0xe2, 0xe3, 0xe4, 255);
-    const ImU32 cBlue    = IM_COL32(74, 144, 216, 255);
-    const ImU32 cRed     = IM_COL32(208, 72, 72, 255);
     const ImU32 cGreen   = IM_COL32(80, 200, 80, 255);
     const ImU32 cAmber   = IM_COL32(220, 180, 40, 255);
     const ImU32 cDanger  = IM_COL32(220, 60, 50, 255);
@@ -143,6 +141,17 @@ void ReplayWindow::DrawLordDamagePanel()
     };
 
     float colW = std::max(50.f, (ImGui::GetContentRegionAvail().x - 10.f) * 0.5f);
+
+    // A guild's tag ("HC"): the last [..] of its header, else the recording's folder tag, else its colour.
+    auto guildTag = [&](int team) -> std::string {
+        const std::string& header = team == 2 ? m_team2GuildHeader : m_team1GuildHeader;
+        const size_t open = header.rfind('['), close = header.rfind(']');
+        if (open != std::string::npos && close != std::string::npos && close > open + 1)
+            return header.substr(open + 1, close - open - 1);
+        const std::string& folder = team == 2 ? m_folderTag2 : m_folderTag1;
+        if (!folder.empty()) return folder;
+        return Team::IndexIsRed(team - 1) ? "Red" : "Blue";
+    };
 
     // ---- PART 1: Lord header (icon, name, HP bar, stats) per column ----
     auto DrawLordHeader = [&](int idx, float startX) {
@@ -286,13 +295,22 @@ void ReplayWindow::DrawLordDamagePanel()
         ImGui::SetCursorPosX(startX);
 
         // Compute live stats up to current timestamp
+        // Damage taken = the score's damage cells (full and under Entourage) in Health, rounded once,
+        // so it reads the same as the score table's numbers.
         int liveTotalDmg = 0;
         float liveLowHp = 1.f;
-        for (const auto& h : ld.hits)
+        if (m_lordAggr.valid)
         {
-            if (h.time > curTime) break;
-            liveTotalDmg += h.rawDmg;
+            const auto taken = LordAggressiveness::Sum(m_lordAggr, 2 - idx, curTime);
+            liveTotalDmg = (int)std::lround(taken.by[(size_t)LordAggressiveness::Cause::Damage].health +
+                                            taken.by[(size_t)LordAggressiveness::Cause::EntourageDamage].health);
         }
+        else
+            for (const auto& h : ld.hits)
+            {
+                if (h.time > curTime) break;
+                liveTotalDmg += h.rawDmg;
+            }
         if (lordIt != m_replayCtx.agents.end())
         {
             for (const auto& s : lordIt->second.snapshots)
@@ -350,8 +368,11 @@ void ReplayWindow::DrawLordDamagePanel()
         ImGui::SetCursorPosX(startX);
         {
             float fs10 = 10.f;
+            // Whose lord this column is about: the attackers are the other guild.
+            std::string head = "DAMAGE ON " + guildTag(idx + 1) + "âS LORD";
+            std::transform(head.begin(), head.end(), head.begin(), [](unsigned char ch) { return ch < 0x80 ? (char)std::toupper(ch) : (char)ch; });
             ImGui::GetWindowDrawList()->AddText(font, fs10,
-                ImGui::GetCursorScreenPos(), cLabel, "ATTACKERS");
+                ImGui::GetCursorScreenPos(), cLabel, head.c_str());
             ImGui::Dummy(ImVec2(colW, fs10 + 3.f));
         }
 
@@ -460,9 +481,10 @@ void ReplayWindow::DrawLordDamagePanel()
         }
     };
 
-    // ---- PART 3: aggressiveness - the 28:00 tiebreak score of the team attacking this column's lord ----
-    // Icons only; each one explains itself on hover. Points move the attacking team's score, except
-    // enchantments and weapon spells, which that team cast on its own lord.
+    // ---- PART 3: the lord damage score (the 28:00 decision), one row per guild ----
+    // The same rules, icons and order as the Library's (DrawLordRulesTooltip): damage on the enemy lord,
+    // x0.2 under his Entourage, misses under Blind or a miss hex, then the casts on the guild's OWN lord,
+    // the total, and life steal after it, greyed (never counted). Blocks count nothing and have no cell.
     auto agentName = [&](int agentId) -> std::string {
         auto it = m_replayCtx.agents.find(agentId);
         if (it == m_replayCtx.agents.end()) return agentId ? std::format("#{}", agentId) : "unknown";
@@ -497,8 +519,8 @@ void ReplayWindow::DrawLordDamagePanel()
         if (n < 0) return "-" + digits;
         return (sign && n > 0 ? "+" : "") + digits;
     };
-    const ImVec4 kGain(0.40f, 0.78f, 0.40f, 1.f), kCost(0.86f, 0.40f, 0.35f, 1.f);
-    const ImVec4 kDim(0.47f, 0.49f, 0.53f, 1.f), kGold(0.88f, 0.71f, 0.39f, 1.f);
+    const ImVec4 kGain(0.40f, 0.78f, 0.40f, 1.f), kCost(0.89f, 0.46f, 0.42f, 1.f);
+    const ImVec4 kDim(0.54f, 0.57f, 0.61f, 1.f), kGold(0.88f, 0.71f, 0.39f, 1.f);
 
     // The events of one cause for one team so far, grouped by (actor, source, skill), largest first.
     struct AggrGroup { int actor; int source; int skill; bool estimated; int count; float health; float points; };
@@ -522,229 +544,282 @@ void ReplayWindow::DrawLordDamagePanel()
         return out;
     };
 
-    auto DrawAggressiveness = [&](int idx) {
-        using LordAggressiveness::Cause;
-        if (!m_lordAggr.valid) return;
-        const int lordTeam = idx + 1;
-        const int team = 3 - lordTeam;   // the attackers of this column's lord
-        const auto mine = LordAggressiveness::Sum(m_lordAggr, team, curTime);
-        const auto theirs = LordAggressiveness::Sum(m_lordAggr, lordTeam, curTime);
-        const bool isRed = Team::IndexIsRed(team - 1);
-        const std::string& guild = isRed ? m_team2GuildHeader : m_team1GuildHeader;
-        const std::string who = guild.empty() ? (isRed ? "Red" : "Blue") : guild;
-        const std::string other = (isRed ? m_team1GuildHeader : m_team2GuildHeader).empty()
-            ? (isRed ? "Blue" : "Red") : (isRed ? m_team1GuildHeader : m_team2GuildHeader);
-        ImDrawList* dl = ImGui::GetWindowDrawList();
+    using LordAggressiveness::Cause;
+    // One column per cause, in the Library's order; life steal comes after the total.
+    struct ScoreCol { Cause cause; ImTextureID icon; const char* head; const char* title; const char* rule; bool counted; };
+    const ScoreCol scoreCols[] = {
+        { Cause::Damage, LoadFlagIcon(dev, "damagedone.png"), "Damage", "Damage on the enemy lord",
+          "+1 per point of damage: normal, critical and armour-ignoring hits. Damage his Amulet of Protection heals back still counts.", true },
+        { Cause::EntourageDamage, LoadGameUITexture(dev, "..\\Skill_Icons\\Monster_skill.jpg"), "x0.2", "Damage under Entourage",
+          "Damage that lands within 10.5 seconds of the enemy lord's Entourage counts 20%. He can only cast it while his pit NPCs outnumber the attackers in the pit.", true },
+        { Cause::BlindMiss, skillIcon(479), "Misses", "Misses under Blind or a miss hex",
+          m_lordAggr.blindKnown
+            ? "+30 for each attack on the enemy lord that missed while the attacker was Blinded or hexed with "
+              "Blurred Vision, Price of Failure, Reckless Haste or Spirit of Failure."
+            : "+30 for each attack on the enemy lord that missed while the attacker was Blinded or hexed with "
+              "Blurred Vision, Price of Failure, Reckless Haste or Spirit of Failure. "
+              "This recording was made before blind was logged (Oct 8, 2026), so its blind misses can't be told apart.", true },
+        { Cause::Enchantment, sIconEnchanted, "Ench.", "Enchantments on own lord",
+          "-50 for each enchantment this guild's players cast on their own lord, every cast and every refresh, -300 if it lands "
+          "within 10.5 seconds of the lord's Entourage. Removing it gives nothing back.", true },
+        { Cause::WeaponSpell, sIconWeaponSpell, "W. spell", "Weapon spells on own lord",
+          "-50 for each weapon spell this guild's players cast on their own lord, -300 if it lands within 10.5 seconds of the lord's Entourage.", true },
+        { Cause::LifeSteal, skillIcon(657), "", "Life steal",
+          "Health stolen from the enemy lord is not counted.", false },
+    };
 
-        // The score: the team's flag, the number in the team's colour, a triangle for ahead / behind.
-        const float lineH = 20.f;
-        ImGui::BeginGroup();
-        if (ImTextureID flag = LoadFlagIcon(dev, isRed ? "Red_flag_waving.svg.png" : "Blue_flag_waving.svg.png"))
+    // A cause's details for one guild: the rule, the totals so far, who did it.
+    auto causeTooltip = [&](const ScoreCol& c, int team, const LordAggressiveness::Line& line) {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.f);
+        tipIcon(c.icon, 20.f);
+        ImGui::TextColored(kGold, "%s - %s", c.title, guildTag(team).c_str());
+        ImGui::TextColored(kDim, "%s", c.rule);
+        ImGui::Spacing();
+        switch (c.cause)
         {
-            ImGui::Image(flag, ImVec2(lineH, lineH));
-            ImGui::SameLine(0.f, 6.f);
-        }
+        case Cause::Damage:
+            ImGui::Text("%s HP in %d hits: %s points.", fmtPoints(line.health, false).c_str(), line.count, fmtPoints(line.points, true).c_str());
+            break;
+        case Cause::EntourageDamage:
+            ImGui::Text("%s HP in %d hits under Entourage: %s points.", fmtPoints(line.health, false).c_str(), line.count, fmtPoints(line.points, true).c_str());
+            break;
+        case Cause::LifeSteal:
+            ImGui::Text("%s HP stolen in %d hits: not counted.", fmtPoints(line.health, false).c_str(), line.count);
+            break;
+        case Cause::BlindMiss:
+            ImGui::Text("%d attacks: %s points.", line.count, fmtPoints(line.points, true).c_str());
+            break;
+        default:
         {
-            const std::string score = fmtPoints(mine.score, false);
-            const float big = font->FontSize * 1.3f;
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            dl->AddText(font, big, ImVec2(at.x, at.y + (lineH - big) * 0.5f), isRed ? cRed : cBlue, score.c_str());
-            ImGui::Dummy(ImVec2(font->CalcTextSizeA(big, FLT_MAX, 0.f, score.c_str()).x, lineH));
-        }
-        const float lead = mine.score - theirs.score;
-        if (std::fabs(lead) >= 0.5f)
-        {
-            ImGui::SameLine(0.f, 8.f);
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            const float s = 5.f, cy = at.y + lineH * 0.5f;
-            const ImU32 col = ImGui::ColorConvertFloat4ToU32(lead > 0.f ? kGain : kCost);
-            if (lead > 0.f) dl->AddTriangleFilled(ImVec2(at.x, cy + s * 0.5f), ImVec2(at.x + s * 2.f, cy + s * 0.5f), ImVec2(at.x + s, cy - s * 0.7f), col);
-            else            dl->AddTriangleFilled(ImVec2(at.x, cy - s * 0.5f), ImVec2(at.x + s * 2.f, cy - s * 0.5f), ImVec2(at.x + s, cy + s * 0.7f), col);
-            ImGui::Dummy(ImVec2(s * 2.f + 3.f, lineH));
-            ImGui::SameLine(0.f, 2.f);
-            const std::string diff = fmtPoints(std::fabs(lead), false);
-            const ImVec2 at2 = ImGui::GetCursorScreenPos();
-            dl->AddText(ImVec2(at2.x, at2.y + (lineH - font->FontSize) * 0.5f), col, diff.c_str());
-            ImGui::Dummy(ImVec2(ImGui::CalcTextSize(diff.c_str()).x, lineH));
-        }
-        ImGui::EndGroup();
-        if (ImGui::IsItemHovered())
-        {
-            ImGui::BeginTooltip();
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.f);
-            ImGui::TextColored(kGold, "Aggressiveness - %s", who.c_str());
-            ImGui::Text("%s at %s, %s %s.", fmtPoints(mine.score, false).c_str(),
-                        std::format("{}:{:02}", (int)curTime / 60, (int)curTime % 60).c_str(),
-                        lead > 0.f ? "ahead of" : lead < 0.f ? "behind" : "level with", other.c_str());
-            if (std::fabs(lead) >= 0.5f) ImGui::Text("Gap: %s points.", fmtPoints(std::fabs(lead), false).c_str());
-            ImGui::Spacing();
-            ImGui::TextColored(kDim, "If neither Guild Lord dies, the team with more aggressiveness at 28:00 wins. "
-                                     "Score = damage on the enemy lord (20%% of it within 10.5 s of his Entourage) + 30 per attack that "
-                                     "missed under Blind or a miss hex - 50 per enchantment or weapon spell on your own lord (-300 within "
-                                     "10.5 s of its Entourage). Blocked attacks count nothing.");
-            ImGui::PopTextWrapPos();
-            ImGui::EndTooltip();
-        }
-
-        // One icon per cause, its points beside it, details on hover.
-        struct Chip { Cause cause; ImTextureID icon; const char* title; const char* rule; bool counted; };
-        const bool lordIsRed = Team::IndexIsRed(idx);
-        std::vector<Chip> chips = {
-            { Cause::Damage, LoadFlagIcon(dev, "damagedone.png"), "Damage on the enemy lord",
-              "+1 per point of damage: normal, critical and armour-ignoring hits. Damage his Amulet of Protection heals back still counts.", true },
-            { Cause::EntourageDamage, LoadFlagIcon(dev, lordIsRed ? "redguildlord.png" : "blueguildlord.png"), "Damage under Entourage",
-              "Damage that lands within 10.5 seconds of the enemy lord's Entourage counts 20%. He can only cast it while his pit NPCs outnumber the attackers in the pit.", true },
-        };
-        // Blind always has its chip; a recording made before the blind effect was logged (Oct 8, 2026)
-        // can't tell a blind miss from a block, so there it stays dimmed with a "?".
-        chips.push_back({ Cause::BlindMiss, skillIcon(479), "Misses under Blind or a miss hex",
-              m_lordAggr.blindKnown
-                ? "+30 for each attack on the enemy lord that missed while the attacker was Blinded or hexed with "
-                  "Blurred Vision, Price of Failure, Reckless Haste or Spirit of Failure."
-                : "+30 for each attack on the enemy lord that missed while the attacker was Blinded or hexed with "
-                  "Blurred Vision, Price of Failure, Reckless Haste or Spirit of Failure. "
-                  "This recording was made before blind was logged (Oct 8, 2026), so its blind misses are counted with the blocks.", true });
-        chips.push_back({ Cause::BlockOrMiss, skillIcon(810), "Blocked attacks",
-              "Attacks on the enemy lord that were blocked, or missed with no Blind or miss hex seen: they count nothing.", false });
-        chips.push_back({ Cause::Enchantment, sIconEnchanted, "Enchantments on own lord",
-              "-50 for each enchantment this team's players cast on their own lord, every cast and every refresh, -300 if it lands "
-              "within 10.5 seconds of the lord's Entourage. Removing it gives nothing back.", true });
-        chips.push_back({ Cause::WeaponSpell, sIconWeaponSpell, "Weapon spells on own lord",
-              "-50 for each weapon spell this team's players cast on their own lord, -300 if it lands within 10.5 seconds of the lord's Entourage.", true });
-        chips.push_back({ Cause::LifeSteal, skillIcon(657), "Life steal",
-              "Health stolen from the enemy lord is not counted.", false });
-
-        // Chips sized to their number and flowed left to right, wrapping only when the column is full.
-        const float chipH = 22.f, ico = 18.f, chipGap = 4.f;
-        const float x0 = ImGui::GetCursorPosX(), y0 = ImGui::GetCursorPosY() + 3.f;
-        const float availW = ImGui::GetContentRegionAvail().x;
-        float cx = 0.f, cy = 0.f;
-        for (size_t i = 0; i < chips.size(); ++i)
-        {
-            const Chip& c = chips[i];
-            const auto& line = mine.by[(size_t)c.cause];
-            const bool active = line.count > 0;
-            const bool unknown = c.cause == Cause::BlindMiss && !m_lordAggr.blindKnown;
-            const std::string val = unknown ? "?" : c.cause == Cause::BlockOrMiss ? std::format("x{}", line.count)
-                                  : c.counted ? fmtPoints(line.points, true) : fmtPoints(line.health, false);
-            const float chipW = 2.f + ico + 4.f + ImGui::CalcTextSize(val.c_str()).x + 6.f;
-            if (cx > 0.f && cx + chipW > availW) { cx = 0.f; cy += chipH + 2.f; }
-            ImGui::SetCursorPos(ImVec2(x0 + cx, y0 + cy));
-            cx += chipW + chipGap;
-            ImGui::PushID((int)c.cause + idx * 100);
-            ImGui::InvisibleButton("##chip", ImVec2(chipW, chipH));
-            const bool hovered = ImGui::IsItemHovered();
-            const ImVec2 r0 = ImGui::GetItemRectMin(), r1 = ImGui::GetItemRectMax();
-            dl->AddRectFilled(r0, r1, hovered ? IM_COL32(255, 255, 255, 26) : IM_COL32(255, 255, 255, 8), 3.f);
-            const ImVec2 i0(r0.x + 2.f, r0.y + (r1.y - r0.y - ico) * 0.5f);
-            if (c.icon)
-                dl->AddImage(c.icon, i0, ImVec2(i0.x + ico, i0.y + ico), ImVec2(0, 0), ImVec2(1, 1),
-                             active ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 70));
-            const ImVec4 valCol = !active ? kDim : !c.counted ? kDim : line.points < 0.f ? kCost : kGain;
-            dl->AddText(ImVec2(i0.x + ico + 4.f, r0.y + (r1.y - r0.y - font->FontSize) * 0.5f),
-                        ImGui::ColorConvertFloat4ToU32(valCol), val.c_str());
-            if (hovered)
+            ImGui::Text("%d casts: %s points.", line.count, fmtPoints(line.points, true).c_str());
+            int underEnt = 0;
+            for (const auto& ev : m_lordAggr.events)
             {
-                ImGui::BeginTooltip();
-                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.f);
-                tipIcon(c.icon, 20.f);
-                ImGui::TextColored(kGold, "%s", c.title);
-                ImGui::TextColored(kDim, "%s", c.rule);
-                ImGui::Spacing();
+                if (ev.time > curTime) break;
+                if (ev.team == team && ev.cause == c.cause && ev.underEntourage) ++underEnt;
+            }
+            if (underEnt > 0)
+                ImGui::TextColored(kCost, "%d of them while the lord's Entourage was up: -300 each.", underEnt);
+        }
+            break;
+        }
+        const auto groups = groupsOf(team, c.cause);
+        if (!groups.empty())
+        {
+            ImGui::Separator();
+            const size_t shown = std::min<size_t>(groups.size(), 8);
+            for (size_t k = 0; k < shown; ++k)
+            {
+                const AggrGroup& g = groups[k];
                 switch (c.cause)
                 {
-                case Cause::Damage:
-                    ImGui::Text("%s HP in %d hits: %s points.", fmtPoints(line.health, false).c_str(), line.count, fmtPoints(line.points, true).c_str());
-                    break;
-                case Cause::EntourageDamage:
-                    ImGui::Text("%s HP in %d hits under Entourage: %s points.", fmtPoints(line.health, false).c_str(), line.count, fmtPoints(line.points, true).c_str());
-                    break;
-                case Cause::LifeSteal:
-                    ImGui::Text("%s HP stolen in %d hits: not counted.", fmtPoints(line.health, false).c_str(), line.count);
+                case Cause::Enchantment:
+                case Cause::WeaponSpell:
+                    tipIcon(skillIcon(g.skill), 16.f);
+                    ImGui::Text("%s x%d", skillName(g.skill).c_str(), g.count);
+                    ImGui::SameLine(0.f, 6.f);
+                    tipIcon(profIconOf(g.actor), 16.f);
+                    ImGui::Text("%s", agentName(g.actor).c_str());
+                    ImGui::SameLine(0.f, 8.f);
+                    ImGui::TextColored(kCost, "%s", fmtPoints(g.points, true).c_str());
                     break;
                 case Cause::BlindMiss:
-                case Cause::BlockOrMiss:
-                    ImGui::Text("%d attacks: %s points.", line.count, fmtPoints(line.points, true).c_str());
+                    tipIcon(profIconOf(g.actor), 16.f);
+                    ImGui::Text("%s x%d, through", agentName(g.actor).c_str(), g.count);
+                    ImGui::SameLine(0.f, 6.f);
+                    tipIcon(skillIcon(g.skill), 16.f);
+                    ImGui::Text("%s", g.source ? agentName(g.source).c_str() : "unknown");
+                    ImGui::SameLine(0.f, 8.f);
+                    ImGui::TextColored(kGain, "%s", fmtPoints(g.points, true).c_str());
                     break;
                 default:
-                {
-                    ImGui::Text("%d casts: %s points.", line.count, fmtPoints(line.points, true).c_str());
-                    int underEnt = 0;
-                    for (const auto& ev : m_lordAggr.events)
-                    {
-                        if (ev.time > curTime) break;
-                        if (ev.team == team && ev.cause == c.cause && ev.underEntourage) ++underEnt;
-                    }
-                    if (underEnt > 0)
-                        ImGui::TextColored(kCost, "%d of them while the lord's Entourage was up: -300 each.", underEnt);
-                }
+                    tipIcon(profIconOf(g.actor), 16.f);
+                    ImGui::Text("%s", agentName(g.actor).c_str());
+                    ImGui::SameLine(0.f, 8.f);
+                    ImGui::TextColored(c.counted ? kGain : kDim, "%s HP", fmtPoints(g.health, false).c_str());
                     break;
                 }
-                const auto groups = groupsOf(team, c.cause);
-                if (!groups.empty())
-                {
-                    ImGui::Separator();
-                    const size_t shown = std::min<size_t>(groups.size(), 8);
-                    for (size_t k = 0; k < shown; ++k)
-                    {
-                        const AggrGroup& g = groups[k];
-                        switch (c.cause)
-                        {
-                        case Cause::Enchantment:
-                        case Cause::WeaponSpell:
-                            tipIcon(skillIcon(g.skill), 16.f);
-                            ImGui::Text("%s x%d", skillName(g.skill).c_str(), g.count);
-                            ImGui::SameLine(0.f, 6.f);
-                            tipIcon(profIconOf(g.actor), 16.f);
-                            ImGui::Text("%s", agentName(g.actor).c_str());
-                            ImGui::SameLine(0.f, 8.f);
-                            ImGui::TextColored(kCost, "%s", fmtPoints(g.points, true).c_str());
-                            break;
-                        case Cause::BlindMiss:
-                            tipIcon(profIconOf(g.actor), 16.f);
-                            ImGui::Text("%s x%d, through", agentName(g.actor).c_str(), g.count);
-                            ImGui::SameLine(0.f, 6.f);
-                            tipIcon(skillIcon(g.skill), 16.f);
-                            ImGui::Text("%s", g.source ? agentName(g.source).c_str() : "unknown");
-                            ImGui::SameLine(0.f, 8.f);
-                            ImGui::TextColored(kGain, "%s", fmtPoints(g.points, true).c_str());
-                            break;
-                        case Cause::BlockOrMiss:
-                            tipIcon(profIconOf(g.actor), 16.f);
-                            ImGui::Text("%s x%d", agentName(g.actor).c_str(), g.count);
-                            ImGui::SameLine(0.f, 6.f);
-                            if (g.source)
-                            {
-                                ImGui::TextColored(kDim, "blocked by");
-                                ImGui::SameLine(0.f, 5.f);
-                                tipIcon(skillIcon(g.skill), 16.f);
-                                ImGui::Text("%s", agentName(g.source).c_str());
-                            }
-                            else
-                                ImGui::TextColored(kDim, "missed, no Blind, miss hex or block seen");
-                            ImGui::SameLine(0.f, 8.f);
-                            ImGui::TextColored(kGain, "%s", fmtPoints(g.points, true).c_str());
-                            break;
-                        default:
-                            tipIcon(profIconOf(g.actor), 16.f);
-                            ImGui::Text("%s", agentName(g.actor).c_str());
-                            ImGui::SameLine(0.f, 8.f);
-                            ImGui::TextColored(c.counted ? kGain : kDim, "%s HP", fmtPoints(g.health, false).c_str());
-                            break;
-                        }
-                    }
-                    if (groups.size() > shown)
-                        ImGui::TextColored(kDim, "and %d more", (int)(groups.size() - shown));
-                    if (c.cause == Cause::BlockOrMiss)
-                        ImGui::TextColored(kDim, "The game doesn't say which defence blocked: the blocker shown is the block effect on the lord when the attack landed.");
-                }
-                ImGui::PopTextWrapPos();
-                ImGui::EndTooltip();
             }
-            ImGui::PopID();
+            if (groups.size() > shown)
+                ImGui::TextColored(kDim, "and %d more", (int)(groups.size() - shown));
         }
-        ImGui::SetCursorPos(ImVec2(x0, y0 + cy + chipH + 2.f));
-        ImGui::Dummy(ImVec2(0.f, 0.f));
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    };
+
+    auto DrawScoreTable = [&](float width) {
+        if (!m_lordAggr.valid) return;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const LordAggressiveness::Totals tot[3] = { {}, LordAggressiveness::Sum(m_lordAggr, 1, curTime),
+                                                    LordAggressiveness::Sum(m_lordAggr, 2, curTime) };
+
+        // Columns: guild | five causes | total | life steal.
+        const float guildW = 118.f, totalW = 74.f, stealW = 58.f;
+        const float causeW = std::max(48.f, (width - guildW - totalW - stealW) / 5.f);
+        auto colX = [&](int i) -> float {   // i: 0 guild, 1..5 causes, 6 total, 7 steal
+            if (i == 0) return 0.f;
+            if (i <= 5) return guildW + causeW * (i - 1);
+            if (i == 6) return guildW + causeW * 5.f;
+            return guildW + causeW * 5.f + totalW;
+        };
+        const float x0 = ImGui::GetCursorPosX();
+        const float headSz = std::max(10.f, font->FontSize - 3.f);
+        const float ico = 14.f;
+
+        auto rulesTooltip = [&]() {
+            ImGui::BeginTooltip();
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.f);
+            ImGui::TextColored(kGold, "Lord damage");
+            ImGui::TextColored(kDim, "If neither Guild Lord dies, the guild with the higher score at 28:00 wins. "
+                                     "Score = damage on the enemy lord (20%% of it within 10.5 s of his Entourage) + 30 per attack that "
+                                     "missed under Blind or a miss hex - 50 per enchantment or weapon spell on your own lord (-300 within "
+                                     "10.5 s of its Entourage). Blocked attacks and life steal count nothing.");
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        };
+
+        // Header: "SCORE", then each column's icon and short name.
+        {
+            const float y = ImGui::GetCursorPosY();
+            const float rowH = ico + 2.f;
+            ImGui::SetCursorPos(ImVec2(x0, y));
+            const ImVec2 base = ImGui::GetCursorScreenPos();
+            dl->AddText(font, headSz, ImVec2(base.x, base.y + (rowH - headSz) * 0.5f), cLabel, "SCORE");
+            ImGui::SetCursorPos(ImVec2(x0, y));
+            ImGui::InvisibleButton("##score_head", ImVec2(guildW - 4.f, rowH));
+            if (ImGui::IsItemHovered()) rulesTooltip();
+            for (int i = 0; i < 6; ++i)
+            {
+                const ScoreCol& c = scoreCols[i];
+                const int ci = i < 5 ? i + 1 : 7;
+                const float w = ci == 7 ? stealW : causeW;
+                const ImVec2 p(base.x + colX(ci), base.y);
+                float tx = p.x;
+                if (ci == 7)   // right aligned, dimmed: not counted
+                {
+                    if (c.icon) dl->AddImage(c.icon, ImVec2(p.x + w - ico, p.y), ImVec2(p.x + w, p.y + ico),
+                                             ImVec2(0, 0), ImVec2(1, 1), IM_COL32(255, 255, 255, 130));
+                }
+                else
+                {
+                    if (c.icon) { dl->AddImage(c.icon, p, ImVec2(p.x + ico, p.y + ico)); tx += ico + 3.f; }
+                    dl->AddText(font, headSz, ImVec2(tx, p.y + (rowH - headSz) * 0.5f), cLabel, c.head);
+                }
+                ImGui::SetCursorPos(ImVec2(x0 + colX(ci), y));
+                ImGui::PushID(i);
+                ImGui::InvisibleButton("##col_head", ImVec2(w - 4.f, rowH));
+                ImGui::PopID();
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::BeginTooltip();
+                    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.f);
+                    tipIcon(c.icon, 20.f);
+                    ImGui::TextColored(kGold, "%s", c.title);
+                    ImGui::TextColored(kDim, "%s", c.rule);
+                    ImGui::PopTextWrapPos();
+                    ImGui::EndTooltip();
+                }
+            }
+            {
+                const char* totalHead = "Total";
+                const float tw = font->CalcTextSizeA(headSz, FLT_MAX, 0.f, totalHead).x;
+                dl->AddText(font, headSz, ImVec2(base.x + colX(7) - 4.f - tw, base.y + (rowH - headSz) * 0.5f), cLabel, totalHead);
+            }
+            ImGui::SetCursorPos(ImVec2(x0, y + rowH + 2.f));
+        }
+
+        // One row per guild: Blue (team 1) first, as the Library lists them.
+        const float rowH = std::max(24.f, font->FontSize * 1.3f + 6.f);
+        for (int team = 1; team <= 2; ++team)
+        {
+            const bool isRed = Team::IndexIsRed(team - 1);
+            const ImU32 teamCol = isRed ? IM_COL32(228, 106, 106, 255) : IM_COL32(106, 168, 232, 255);
+            const auto& t = tot[team];
+            const float y = ImGui::GetCursorPosY();
+            ImGui::SetCursorPos(ImVec2(x0, y));
+            const ImVec2 base = ImGui::GetCursorScreenPos();
+            dl->AddLine(ImVec2(base.x, base.y), ImVec2(base.x + width, base.y), IM_COL32(255, 255, 255, 18));
+            const float midY = base.y + rowH * 0.5f;
+
+            // Guild: its flag and tag in its colour; the full name on hover.
+            {
+                float gx = base.x;
+                if (ImTextureID flag = LoadFlagIcon(dev, isRed ? "Red_flag_waving.svg.png" : "Blue_flag_waving.svg.png"))
+                {
+                    dl->AddImage(flag, ImVec2(gx, midY - 9.f), ImVec2(gx + 18.f, midY + 9.f));
+                    gx += 23.f;
+                }
+                const std::string tag = "[" + guildTag(team) + "]";
+                dl->PushClipRect(ImVec2(gx, base.y), ImVec2(base.x + guildW - 4.f, base.y + rowH), true);
+                dl->AddText(font, font->FontSize, ImVec2(gx, midY - font->FontSize * 0.5f), teamCol, tag.c_str());
+                dl->PopClipRect();
+                ImGui::SetCursorPos(ImVec2(x0, y));
+                ImGui::PushID(team * 100);
+                ImGui::InvisibleButton("##guild", ImVec2(guildW - 4.f, rowH));
+                ImGui::PopID();
+                if (ImGui::IsItemHovered())
+                {
+                    const std::string& header = isRed ? m_team2GuildHeader : m_team1GuildHeader;
+                    ImGui::SetTooltip("%s\nDamage on the enemy lord, casts on their own lord.",
+                                      header.empty() ? (isRed ? "Red" : "Blue") : header.c_str());
+                }
+            }
+
+            // The causes, then life steal: each value with its details on hover.
+            for (int i = 0; i < 6; ++i)
+            {
+                const ScoreCol& c = scoreCols[i];
+                const int ci = i < 5 ? i + 1 : 7;
+                const float w = ci == 7 ? stealW : causeW;
+                const auto& line = t.by[(size_t)c.cause];
+                const bool unknown = c.cause == Cause::BlindMiss && !m_lordAggr.blindKnown;
+                const std::string val = unknown ? "?" : c.counted ? fmtPoints(line.points, true) : fmtPoints(line.health, false);
+                const bool zero = unknown || std::lround(c.counted ? line.points : line.health) == 0;
+                const ImVec4 col = !c.counted || zero ? kDim : line.points < 0.f ? kCost : kGain;
+                const float vw = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.f, val.c_str()).x;
+                const float vx = ci == 7 ? base.x + colX(ci) + w - vw : base.x + colX(ci);
+                dl->AddText(font, font->FontSize, ImVec2(vx, midY - font->FontSize * 0.5f), ImGui::ColorConvertFloat4ToU32(col), val.c_str());
+                ImGui::SetCursorPos(ImVec2(x0 + colX(ci), y));
+                ImGui::PushID(team * 100 + i + 1);
+                ImGui::InvisibleButton("##cell", ImVec2(w - 4.f, rowH));
+                ImGui::PopID();
+                if (ImGui::IsItemHovered()) causeTooltip(c, team, line);
+            }
+
+            // The total, larger, in the guild's colour.
+            {
+                const std::string score = fmtPoints(t.score, false);
+                const float big = font->FontSize * 1.3f;
+                const float sw = font->CalcTextSizeA(big, FLT_MAX, 0.f, score.c_str()).x;
+                dl->AddText(font, big, ImVec2(base.x + colX(7) - 4.f - sw, midY - big * 0.5f), teamCol, score.c_str());
+                ImGui::SetCursorPos(ImVec2(x0 + colX(6), y));
+                ImGui::PushID(team * 100 + 50);
+                ImGui::InvisibleButton("##total", ImVec2(totalW - 4.f, rowH));
+                ImGui::PopID();
+                if (ImGui::IsItemHovered()) rulesTooltip();
+            }
+            ImGui::SetCursorPos(ImVec2(x0, y + rowH));
+        }
+
+        // Who leads, and by how much.
+        {
+            const float lead = tot[1].score - tot[2].score;
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float lh = font->FontSize;
+            if (std::fabs(lead) >= 0.5f)
+            {
+                const int leader = lead > 0.f ? 1 : 2;
+                const ImU32 col = ImGui::ColorConvertFloat4ToU32(kGain);
+                const float s = 4.5f, cy = p.y + lh * 0.5f;
+                dl->AddTriangleFilled(ImVec2(p.x, cy + s * 0.6f), ImVec2(p.x + s * 2.f, cy + s * 0.6f), ImVec2(p.x + s, cy - s * 0.8f), col);
+                const std::string text = std::format("{} leads by {}", guildTag(leader), fmtPoints(std::fabs(lead), false));
+                dl->AddText(font, font->FontSize, ImVec2(p.x + s * 2.f + 5.f, p.y), col, text.c_str());
+            }
+            else
+                dl->AddText(font, font->FontSize, p, ImGui::ColorConvertFloat4ToU32(kDim), "Level");
+            ImGui::Dummy(ImVec2(width, lh + 2.f));
+        }
     };
 
     // ===== LAYOUT =====
@@ -822,21 +897,9 @@ void ReplayWindow::DrawLordDamagePanel()
 
     ImGui::Separator();
 
-    // Row 3: aggressiveness, the 28:00 tiebreak score, and its causes (two columns)
-    // Each column is its own child window: a tree node's click area runs to its window's edge, and
-    // one shared window would let the left column's rows cover the right column's.
-    {
-        const ImGuiWindowFlags childFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground;
-        ImGui::SetCursorPosX(col0X);
-        if (ImGui::BeginChild("##lord_score_0", ImVec2(colW, 0.f), ImGuiChildFlags_AutoResizeY, childFlags))
-            DrawAggressiveness(0);
-        ImGui::EndChild();
-        ImGui::SameLine(col1X);
-        if (ImGui::BeginChild("##lord_score_1", ImVec2(colW, 0.f), ImGuiChildFlags_AutoResizeY, childFlags))
-            DrawAggressiveness(1);
-        ImGui::EndChild();
-        ImGui::Separator();
-    }
+    // Row 3: the lord damage score, one row per guild
+    DrawScoreTable(colW * 2.f + 10.f);
+    ImGui::Separator();
 
     // Row 4: Attacker lists (two columns, grows with content)
     float atkSavedY = ImGui::GetCursorPosY();
