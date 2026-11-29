@@ -8317,9 +8317,12 @@ void ReplayWindow::DrawImGuiOverlay()
             // The player context menu owns the keyboard while open (arrows, Enter/Space, Escape);
             // HotkeyPressed() still runs so a key held through the menu does not fire afterwards.
             const bool menuOwnsKeys = m_playerMenuBlocksHotkeys;
+            // The shortcuts are single keys: none fires with Ctrl held, so Ctrl+F (the search
+            // bar) does not also toggle Fog of War.
+            const bool ctrlHeld = ImGui::GetIO().KeyCtrl;
             auto HotkeyFired = [&](int key) {
                 bool fired = HotkeyPressed(key);
-                return fired && !m_annotationMgr.ClaimsKey(key) && !menuOwnsKeys;
+                return fired && !m_annotationMgr.ClaimsKey(key) && !menuOwnsKeys && !ctrlHeld;
             };
 
             // Escape doubles as "disarm the drawing tool"; if it was used for

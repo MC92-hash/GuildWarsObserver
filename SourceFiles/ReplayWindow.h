@@ -33,6 +33,7 @@
 #include "ReplayPanelLayout.h"
 #include "MatchLink.h"
 #include <chrono>
+#include <functional>
 #include "BitmapFont.h"
 #include "BattleLedger.h"
 #include "AttributeDeducer.h"
@@ -2587,6 +2588,36 @@ private:
     int   m_followedHudLastFrame = -1;
 
     void DrawRibbonToolbar();
+
+    // --- Search bar (ReplayWindow_Search.cpp) ---
+    // A field in the ribbon (Ctrl+F) that finds a panel or toggle by name or keyword and opens
+    // it. The ribbon republishes its buttons every frame as entries, with their screen rects,
+    // so a pick can ring the button it came from: the search also teaches where things live.
+    struct SearchEntry
+    {
+        std::string           name;
+        const char*           where    = "";      // "Combat & stats", "Play bar"...
+        const char*           desc     = nullptr; // the ribbon tooltip; its first line is shown
+        char                  kind     = 'P';     // 'P' panel, 'T' toggle, 'A' action
+        std::function<bool()> get;                // on / open; empty for actions
+        std::function<void()> run;                // flips, opens, or acts; empty = only shows where
+        int                   shortcut = 0;       // ImGuiKey, 0 when unbound
+        bool                  hasRect  = false;   // a ribbon button: ringed after a pick
+        ImVec2                rectMin{}, rectMax{};
+    };
+    std::vector<SearchEntry> m_searchEntries;     // rebuilt every frame by the ribbon
+    char  m_searchBuf[96]       = {};
+    bool  m_searchOpen          = false;          // the result list is showing
+    bool  m_searchWantFocus     = false;          // Ctrl+F: focus the field once it is drawn
+    double m_searchOpenTime     = 0.0;            // a short grace before an unfocused list closes
+    int   m_searchSel           = 0;
+    std::string m_searchFlashName;                // the entry just picked: ringed in the ribbon
+    double m_searchFlashUntil   = 0.0;
+    std::string m_searchToast;                    // "Opened X - in the ribbon: Y"
+    std::vector<std::string> m_searchRecent;      // names, most recent first
+    void AddSearchExtras(std::vector<SearchEntry>& out);
+    void DrawReplaySearch(float x0, float x1, float rowY, float rowH, float alpha, bool interact);
+    bool SearchKeepsRibbonOpen() const;
 
     // --- Minimap ---
     bool  m_minimapEnabled       = false;
