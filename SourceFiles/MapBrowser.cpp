@@ -30,6 +30,7 @@
 #include "MatchRatings.h"
 #include "MatchNotes.h"
 #include "SpoilerFree.h"
+#include "ui/DiscoveryTour.h"
 #include "LibraryFonts.h"
 
 extern void ExitMapBrowser() noexcept;
@@ -231,6 +232,78 @@ void MapBrowser::LibraryShotSelfTest()
         {
             stage = 7;
             if (HWND h = m_deviceResources->GetWindow()) PostMessage(h, WM_CLOSE, 0, 0);
+        }
+        return;
+    }
+
+    // GWO_LIBRARY_SHOT_TOUR=1 [2026-11-29]: the discovery tour on the Library page (ui/DiscoveryTour.h),
+    // with the given match selected, at GWO_LIBRARY_SHOT_SIZE (default 1600x900): tour_library_card.png
+    // (the invitation), then tour_library_01.png .. one per step. Test mode: config.ini is never written.
+    static const bool tourShots = GetEnvironmentVariableA("GWO_LIBRARY_SHOT_TOUR", nullptr, 0) > 0;
+    if (tourShots)
+    {
+        static double next = 0.0;
+        static int k = 0;
+        static bool spoilersWere = false;
+        static int legacyWas = 0;
+        if (stage == 0 && t > 8.0)
+        {
+            int w = 1600, hgt = 900;
+            char sz[64] = {};
+            if (GetEnvironmentVariableA("GWO_LIBRARY_SHOT_SIZE", sz, sizeof(sz)) > 0)
+                sscanf_s(sz, "%dx%d", &w, &hgt);
+            if (HWND h = m_deviceResources->GetWindow())
+            {
+                RECT r = {0, 0, w, hgt};
+                AdjustWindowRect(&r, GetWindowLong(h, GWL_STYLE), FALSE);
+                SetWindowPos(h, HWND_BOTTOM, 20000, 20000, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+            }
+            legacyWas = GuiGlobalConstants::replay_library_legacy;
+            spoilersWere = SpoilerFree::Get().Enabled();
+            GuiGlobalConstants::replay_library_legacy = 0;
+            SpoilerFree::Get().SetEnabled(false);
+            g_libraryPageTestSelect = folder;
+            tour::TestSetMode(true);
+            stage = 1;
+            next = t + 4.0;
+        }
+        else if (stage == 1 && t > next)
+        {
+            tour::TestShowCard(tour::Tour::Library);
+            stage = 2;
+            next = t + 1.0;
+        }
+        else if (stage == 2 && t > next)
+        {
+            shot("tour_library_card.png");
+            stage = 3;
+            next = t + 0.3;
+        }
+        else if (stage == 3 && t > next)
+        {
+            const int step = k / 2;
+            if (step >= tour::StepCount(tour::Tour::Library))
+            {
+                tour::TestStop();
+                SpoilerFree::Get().SetEnabled(spoilersWere);
+                GuiGlobalConstants::replay_library_legacy = legacyWas;
+                stage = 4;
+                if (HWND h = m_deviceResources->GetWindow()) PostMessage(h, WM_CLOSE, 0, 0);
+                return;
+            }
+            if (k % 2 == 0)
+            {
+                tour::TestGoTo(tour::Tour::Library, step);
+                next = t + 3.0;   // long enough for an animated step (the Stats demo changes every 2.5 s)
+            }
+            else
+            {
+                char name[64];
+                snprintf(name, sizeof(name), "tour_library_%02d.png", step + 1);
+                shot(name);
+                next = t + 0.3;
+            }
+            k++;
         }
         return;
     }
@@ -2882,6 +2955,14 @@ void MapBrowser::StartAttrBatchFromEnv()
         ReplayWindow::s_clipSelfTestPath = std::filesystem::path(spec).wstring();
         RunLog::Line("clip-selftest: each match renders a clip to '%s'", spec.c_str());
     }
+
+    // GWO_TOUR_SHOT=<folder>: each window also pictures the replay tour (ReplayWindow_Tour.cpp).
+    char tourShot[MAX_PATH] = {};
+    if (m_attrBatch.active && GetEnvironmentVariableA("GWO_TOUR_SHOT", tourShot, (DWORD)sizeof(tourShot)) > 0)
+    {
+        ReplayWindow::s_tourShotDir = std::filesystem::path(tourShot);
+        RunLog::Line("tour-shot: each match pictures the replay tour in '%s'", tourShot);
+    }
     RunLog::Line("attr-batch: %zu match folder(s) listed in '%s'", m_attrBatch.folders.size(), listPath);
 }
 
@@ -2909,7 +2990,7 @@ void MapBrowser::ProcessAttrBatch()
             const bool done = m_attrBatch.mapPictures
                 ? rw->MapImageCaptureTried()
                 : rw->AttributesDeduced() && rw->ClipSelfTestDone() && rw->SoundSelfTestDone() &&
-                  rw->CommsSelfTestDone();
+                  rw->CommsSelfTestDone() && rw->TourShotDone();
             if (!done && !rw->LoadFailed() && secs < 600.0)
                 return;
             RunLog::Line("attr-batch: closing '%s' - %s after %.0f s",

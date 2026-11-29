@@ -58,6 +58,10 @@ void SetupConfig::Load()
             match_data_folder = val;
         else if (key == "storage_mode")
             storage_mode = val;
+        else if (key == "tour_library")
+            tour_library = val;
+        else if (key == "tour_replay")
+            tour_replay = val;
     }
     file.close();
 
@@ -93,6 +97,10 @@ void SetupConfig::Save()
 
     file << "\n[Cloud]\n";
     file << "storage_mode=" << storage_mode << "\n";
+
+    file << "\n[Tour]\n";
+    file << "tour_library=" << tour_library << "\n";
+    file << "tour_replay=" << tour_replay << "\n";
 
     file.close();
 }

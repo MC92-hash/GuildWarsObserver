@@ -21,6 +21,8 @@ inline std::string g_cloudDownloadFolder;
 inline std::atomic<uint64_t> g_cloudDownloadReceived{0};
 inline std::atomic<uint64_t> g_cloudDownloadTotal{0};
 inline bool g_refreshMatchIndex = false;
+// The discovery tour opens and closes the Settings window for its "Your files" step (draw_ui.cpp).
+void draw_ui_show_settings_for_tour(bool show);
 inline bool g_invalidateFilters = false;
 inline bool g_refreshHint = false;
 

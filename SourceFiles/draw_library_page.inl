@@ -1364,6 +1364,7 @@ static float DrawToolbar(ImDrawList* dl, float x0, float x1, float y)
     const ImVec2 favPos(R(upPos.x - groupGap - favW), by);
     const ImVec2 allPos(R(favPos.x - gap - allW), by);
     DrawSearch(dl, x0, y, allPos.x - gap - x0, h);
+    tour::AnchorRect("library.search", ImVec2(x0, y), ImVec2(allPos.x - gap, y + h));
 
     if (ToolbarButton(dl, "##lib_all", allPos, ImVec2(allW, bh), "All matches", !s_page.favouritesOnly, false))
         s_page.favouritesOnly = false;
@@ -1381,6 +1382,7 @@ static float DrawToolbar(ImDrawList* dl, float x0, float x1, float y)
         g_refreshMatchIndex = true;
         g_refreshHint = false;
     }
+    tour::AnchorRect("library.update", upPos, ImVec2(upPos.x + updW, upPos.y + hh));
     {
         float cx = upPos.x + 1.0f + Px(8);
         EnsureTextureBasePath();
@@ -1404,6 +1406,7 @@ static float DrawToolbar(ImDrawList* dl, float x0, float x1, float y)
     // Spoiler-free: eye, label, Off / On.
     if (ActionButton("##lib_spoiler", spPos, ImVec2(spW, hh), spoilers, hov))
         sf.SetEnabled(!spoilers);
+    tour::AnchorRect("library.spoiler", spPos, ImVec2(spPos.x + spW, spPos.y + hh));
     {
         const ImU32 fg = spoilers ? col::ToggleOn : v41::ActText;
         float cx = spPos.x + 1.0f + Px(8);
@@ -3051,13 +3054,19 @@ static void DrawShareLink(ImDrawList* dl, const MatchMeta& m, float right, float
         }
     }
     if (hov)
-        ImGui::SetTooltip("%s", canShare ? "Copy a link to this match. Paste it in Discord: a click opens it in GW Observer."
+        ImGui::SetTooltip("%s", canShare ? "Copy a link to this match. Share it anywhere: a click on it opens the match in GW Observer."
                                          : UrlProtocol::kNotPublishedTip);
 }
 
 // V41's build bar: eight 28 px cells with no gaps (224 px), each skill's picture drawn 32 px and
 // cropped to the cell. Hover a skill for its card; a click adds it to the Skills filter or takes it
 // out, as the legacy row does.
+// The discovery tour (ui/DiscoveryTour.h): the first player of the selected match, whose card its
+// "Their build" step pins, and whether that match's result is hidden (Stats and Map are locked then).
+struct TourPlayer { int frame = -1; std::string folder, key; ImVec2 cardPos; };
+static TourPlayer s_tourPlayer;
+static bool s_tourResultHidden = false;
+
 static void DrawBuildBar(ImDrawList* dl, const PlayerMeta& p, const SkillDatabaseView& view, ImVec2 pos, float cell)
 {
     std::vector<int> skills;
@@ -3150,6 +3159,22 @@ static float DrawRosterTeam(ImDrawList* dl, const MatchMeta& m, const char* part
     std::vector<const PlayerMeta*> players;
     for (const RosterSlot& rs : slots)
         if (rs.player && !rs.henchman) players.push_back(rs.player);
+
+    // Every build of the team as chat links, one per line (the context menu).
+    auto teamTemplates = [&]() {
+        std::string all;
+        for (const PlayerMeta* tp : players)
+        {
+            if (tp->used_skills.empty() && tp->skill_template_code.empty()) continue;
+            const std::string tkey = std::string(partyId) + ":" + std::to_string(tp->player_number);
+            const std::vector<SolvedAttribute>* tb = nullptr;
+            if (ob.builds)
+                if (auto it = ob.builds->find(tkey); it != ob.builds->end()) tb = &it->second;
+            const std::string tn = tp->encoded_name.empty() ? "(unnamed)" : SanitizePlayerName(tp->encoded_name);
+            all += "[" + tn + "-Skills;" + PlayerTemplateCode(*tp, tb) + "]\n";
+        }
+        return all;
+    };
 
     // The list's cell size; 6 px between bars (2 px when compact).
     const float rowH = compact ? Px(31) : Px(35), cell = Px(29), barW = cell * 8.0f;
@@ -3259,25 +3284,24 @@ static float DrawRosterTeam(ImDrawList* dl, const MatchMeta& m, const char* part
         }
         showCard |= ImGui::IsItemHovered();
 
-        // Right-click on the icon or the name: the templates.
-        if (ImGui::IsMouseHoveringRect(ImVec2(x, y), ImVec2(nx2 + nameMaxW, y + rowH)) &&
-            ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered())
+        // The discovery tour's player: the first one listed (its name and icon; its card, pinned).
+        const bool tourPlayer = s_tourPlayer.frame != ImGui::GetFrameCount();
+        if (tourPlayer)
         {
+            s_tourPlayer = { ImGui::GetFrameCount(), m.folder_name, key, ImVec2(x - Px(380), y - Px(40)) };
+            tour::AnchorRect("library.player", ImVec2(x - Px(4), y), ImVec2(nx2 + std::min(nameMaxW, TextW(pn, clean.c_str())) + Px(4), y + rowH));
+        }
+
+        // Right-click on the icon, the name or the copy button: the templates.
+        auto openPlayerMenu = [&]() {
             s_page.ctxName = clean;
             s_page.ctxTemplate = "[" + clean + "-Skills;" + PlayerTemplateCode(p, build) + "]";
-            s_page.ctxTeamTemplates.clear();
-            for (const PlayerMeta* tp : players)
-            {
-                if (tp->used_skills.empty() && tp->skill_template_code.empty()) continue;
-                const std::string tkey = std::string(partyId) + ":" + std::to_string(tp->player_number);
-                const std::vector<SolvedAttribute>* tb = nullptr;
-                if (ob.builds)
-                    if (auto it = ob.builds->find(tkey); it != ob.builds->end()) tb = &it->second;
-                const std::string tn = tp->encoded_name.empty() ? "(unnamed)" : SanitizePlayerName(tp->encoded_name);
-                s_page.ctxTeamTemplates += "[" + tn + "-Skills;" + PlayerTemplateCode(*tp, tb) + "]\n";
-            }
+            s_page.ctxTeamTemplates = teamTemplates();
             s_page.openCtx = true;   // opened by DrawAside, outside this row's ID scope
-        }
+        };
+        if (ImGui::IsMouseHoveringRect(ImVec2(x, y), ImVec2(nx2 + nameMaxW, y + rowH)) &&
+            ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ImGui::IsWindowHovered())
+            openPlayerMenu();
 
         if (showCard && !pinned)
         {
@@ -3301,6 +3325,8 @@ static float DrawRosterTeam(ImDrawList* dl, const MatchMeta& m, const char* part
                 ImGui::SetClipboardText(chatLink.c_str());
                 s_copiedAt[ckey] = (float)ImGui::GetTime();
             }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) openPlayerMenu();
+            if (tourPlayer) tour::AnchorLastItem("library.copy");
             if (ImGui::IsItemHovered())
             {
                 const bool copied = fb >= 0.0f && (float)ImGui::GetTime() - fb < 1.5f;
@@ -3346,6 +3372,9 @@ static void DrawPinnedCard(const MatchMeta& m, const OverviewBuilds& ob)
             {
                 DrawBuildCard(p, clean, build, ob.pending, view, Px(22), true);
                 if (ImGui::SmallButton("Close")) s_pinnedCard = PinnedBuildCard();
+                tour::AnchorRect("library.card", ImGui::GetWindowPos(),
+                                 ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x,
+                                        ImGui::GetWindowPos().y + ImGui::GetWindowSize().y));
             }
             ImGui::End();
             ImGui::PopStyleVar();
@@ -3620,6 +3649,7 @@ static void DrawAside(const MatchMeta& m, bool backLink, OverviewBuilds& obOut)
     const float x = o.x + pad, w = fullW - pad * 2.0f;
     float y = o.y;
     const bool hidden = ResultHidden(m);
+    s_tourResultHidden = hidden;
     const std::string& folder = m.folder_name;
 
     // Compact (owner 2026-11-25): on a panel too short for both rosters at full size (about 1250 px
@@ -3801,7 +3831,11 @@ static void DrawAside(const MatchMeta& m, bool backLink, OverviewBuilds& obOut)
     const GuildLabel guilds[2] = { GetPartyGuild(m, "1", ft1), GetPartyGuild(m, "2", ft2) };
 
     // Lord damage.
-    y = DrawLordDamage(dl, m, guilds, x, w, y, compact);
+    {
+        const float lordTop = y;
+        y = DrawLordDamage(dl, m, guilds, x, w, y, compact);
+        tour::AnchorRect("library.lord", ImVec2(x - Px(6), lordTop), ImVec2(x + w + Px(6), y));
+    }
 
     // Voice comms attached on this PC: the only place the list's matches show them.
     const Comms::Badge badge = Comms::BadgeFor(folder);
@@ -3846,6 +3880,7 @@ static void DrawAside(const MatchMeta& m, bool backLink, OverviewBuilds& obOut)
     const float replayH = compact ? Px(38) : Px(43);
     y += compact ? Px(8) : Px(11);
     DrawReplayButton(dl, m, ImVec2(x, R(y)), ImVec2(w, replayH));
+    tour::AnchorRect("library.replay", ImVec2(x, R(y)), ImVec2(x + w, R(y) + replayH));
     y += replayH + (compact ? Px(8) : Px(12));
 
     // Tabs: Builds here; Stats and Map open the full-width details. 15 px, 28 apart, a faint rule
@@ -3855,6 +3890,7 @@ static void DrawAside(const MatchMeta& m, bool backLink, OverviewBuilds& obOut)
         struct Tab { const char* label; int tab; } tabs[] = {
             { "Builds", DetailTab_Overview }, { "Stats", DetailTab_Stats }, { "Map", DetailTab_Map } };
         float tx = x;
+        const float tabsY = y;
         for (const Tab& tab : tabs)
         {
             const bool active = tab.tab == DetailTab_Overview;
@@ -3879,6 +3915,7 @@ static void DrawAside(const MatchMeta& m, bool backLink, OverviewBuilds& obOut)
             }
             tx += tw + Px(28);
         }
+        tour::AnchorRect("library.tabs", ImVec2(x - Px(8), tabsY - Px(4)), ImVec2(tx - Px(28) + Px(8), tabsY + LineH(15) + Px(10)));
         y += LineH(15) + (compact ? Px(8) : Px(12));
         HRule(dl, x, x + w, y, Hex(0xffffff, 0x14));
         y += 1.0f;
@@ -3988,8 +4025,94 @@ static void UpdateScale(const std::vector<MatchMeta>& matches)
     LibraryFonts::Bake(s_k, LibraryChars(matches));
 }
 
+// The discovery tour's step actions on this page (ui/DiscoveryTour.h): open Stats or Map full width
+// for a look (refused while the result is hidden: they are locked), pin the first player's card.
+// On Stats the tour shows three indicators in turn (damage, interrupts, healing); the user's own
+// selection, sort and view come back when the step closes.
+struct TourStatsDemo
+{
+    bool on = false;
+    double next = 0.0;
+    int index = 0;
+    StatsTable::Snapshot saved;
+    std::string savedActive;
+    bool savedTable = false;
+};
+static TourStatsDemo s_tourStats;
+static const char* const kTourStatsKeys[] = { "base:dealt", "base:ints", "base:healed" };
+constexpr double kTourStatsEvery = 2.5;
+
+static void TickTourStatsDemo()
+{
+    if (!s_tourStats.on || ImGui::GetTime() < s_tourStats.next) return;
+    s_tourStats.index = (s_tourStats.index + 1) % IM_ARRAYSIZE(kTourStatsKeys);
+    ActivateIndicator(kTourStatsKeys[s_tourStats.index]);
+    s_tourStats.next = ImGui::GetTime() + kTourStatsEvery;
+}
+
+static bool TourAction(const char* action, bool start)
+{
+    const std::string a = action;
+    if (a == "details.stats" || a == "details.map")
+    {
+        if (!start)
+        {
+            if (s_tourStats.on)
+            {
+                s_tourStats.on = false;
+                StatsTable::Restore(s_tourStats.saved);
+                s_sp.active = s_tourStats.savedActive;
+                s_sp.table = s_tourStats.savedTable;
+                NormalizeActive();
+            }
+            LeaveStatsPage(DetailTab_Overview);
+            return true;
+        }
+        if (s_state.selectedMatchIndex < 0 || s_tourResultHidden) return false;
+        s_state.detailTab = a == "details.stats" ? DetailTab_Stats : DetailTab_Map;
+        s_state.detailMaximised = true;
+        if (a == "details.stats")
+        {
+            // The page names its files on its first frame; the snapshot comes before that frame, and
+            // without the path it would read the defaults instead of the user's selection.
+            StatsTable::SetFavouritesFile(GuiGlobalConstants::GetSettingsFilePath().parent_path() / "stats_favourites.txt");
+            s_tourStats.saved = StatsTable::TakeSnapshot();
+            s_tourStats.savedActive = s_sp.active;
+            s_tourStats.savedTable = s_sp.table;
+            s_sp.table = false;
+            StatsTable::ClearSelection();
+            for (const char* k : kTourStatsKeys) StatsTable::Select(k, true);
+            s_tourStats.index = 0;
+            ActivateIndicator(kTourStatsKeys[0]);
+            s_tourStats.next = ImGui::GetTime() + kTourStatsEvery;
+            s_tourStats.on = true;
+        }
+        return true;
+    }
+    if (a == "settings.files")
+    {
+        draw_ui_show_settings_for_tour(start);
+        return true;
+    }
+    if (a == "player.card")
+    {
+        if (!start)
+        {
+            if (s_pinnedCard.key == s_tourPlayer.key) s_pinnedCard = PinnedBuildCard();
+            return true;
+        }
+        if (s_tourPlayer.key.empty()) return false;
+        s_pinnedCard = { s_tourPlayer.folder, s_tourPlayer.key, s_tourPlayer.cardPos };
+        return true;
+    }
+    return false;
+}
+
 static void Draw(const std::vector<MatchMeta>& matches)
 {
+    static const bool s_tourActions = (tour::SetActions(tour::Tour::Library, &TourAction), true);
+    (void)s_tourActions;
+    TickTourStatsDemo();
     UpdateScale(matches);
     UpdateFluxMonths(matches);
     const auto& filtered = FilterMatches(matches);
@@ -4126,7 +4249,11 @@ static void Draw(const std::vector<MatchMeta>& matches)
         y += DrawToolbar(dl, x0, x1, y) + Px(5) + Px(18);
 
         // The filter buttons (two lines when the active ones need them), the sort; 17 px under them.
-        y += DrawFilterRow(dl, x0, x1, y) + Px(17);
+        {
+            const float filterH = DrawFilterRow(dl, x0, x1, y);
+            tour::AnchorRect("library.filters", ImVec2(x0, y), ImVec2(x1, y + filterH));
+            y += filterH + Px(17);
+        }
 
         // The open filter, in the flow: it pushes the list down.
         y += DrawFilterPanel(matches, x0, x1, y, (panelB.y - y) * 0.55f);
@@ -4162,6 +4289,14 @@ static void Draw(const std::vector<MatchMeta>& matches)
                 s_page.scrollToRow = -1;
             }
             const bool listHovered = ImGui::IsWindowHovered();
+            // The discovery tour's match: the first row wholly in view.
+            if (rowCount > 0)
+            {
+                const float sy = ImGui::GetScrollY();
+                const float firstTop = std::ceil(sy / rowH - 0.01f) * rowH;
+                if (firstTop + rowH <= sy + listH + 0.5f)
+                    tour::AnchorRect("library.row", ImVec2(lo.x, lo.y + firstTop), ImVec2(lo.x + g.w, lo.y + firstTop + rowH));
+            }
             if (rowCount == 0)
             {
                 const char* empty = favOnly ? "No favorites here yet: click a match's star to keep it at hand."
@@ -4317,6 +4452,8 @@ static void Draw(const std::vector<MatchMeta>& matches)
         const ImVec2 panelB(R(pageB.x - mx), R(pageB.y - my));
         DrawPanel(dl, pageA, pageB, panelA, panelB,
                   ImDrawFlags_RoundCornersAll, true);
+        if (!detailPane)
+            tour::AnchorRect("library.details", panelA, panelB);
         ImGui::SetCursorScreenPos(ImVec2(panelA.x + 1.0f, panelA.y + 1.0f));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
         ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0, 0, 0, 0));

@@ -226,6 +226,10 @@ public:
     // DEV TOOL (GWO_COMMS_SELFTEST, ReplayWindow_Comms.cpp): true once the comms self-test of this
     // window has reported (or when it is not running).
     bool CommsSelfTestDone() const;
+    // DEV TOOL (GWO_TOUR_SHOT=<folder>, ReplayWindow_Tour.cpp): each window pictures the replay
+    // tour's card and every step there, then reports done.
+    static inline std::filesystem::path s_tourShotDir;
+    bool TourShotDone() const { return s_tourShotDir.empty() || m_tourShotStage >= 99; }
 
     // IDeviceNotify
     void OnDeviceLost() override;
@@ -297,6 +301,12 @@ private:
     int m_clipSelfTestStage = 0;
     double m_clipSelfTestReadyAt = 0.0;
     bool m_clipSelfTestShotPending = false;
+    int m_tourShotStage = 0;            // GWO_TOUR_SHOT (ReplayWindow_Tour.cpp)
+    double m_tourShotAt = 0.0;
+    bool m_tourShotPending = false;
+    std::filesystem::path m_tourShotPath;
+    void ProcessTourShot();
+    void SaveTourShot();
     void ProcessClipSelfTest();
     void SaveClipSelfTestShot();
     bool IsClipEditorOpen() const { return m_clip.phase != ClipExportState::Phase::Closed; }

@@ -2,6 +2,7 @@
 #include "ReplayWindow.h"
 #include "ReplayWindow_Internal.h"
 #include "ReplayHotkeys.h"
+#include "ui/DiscoveryTour.h"
 #include <imgui_internal.h>
 #include <algorithm>
 #include <cctype>
@@ -267,6 +268,7 @@ void ReplayWindow::DrawReplaySearch(float x0, float x1, float rowY, float rowH, 
     const float iconW  = 20.f;
     const float fieldH = ImGui::GetFrameHeight();
     const float fy     = rowY + (rowH - fieldH) * 0.5f;
+    tour::AnchorRect("replay.ribbon.search", ImVec2(x0, fy), ImVec2(x0 + fieldW, fy + fieldH));
 
     // --- The entries, with their keywords ---------------------------------
     struct Row { int entry; int score; std::string matched; };
