@@ -122,6 +122,16 @@ void ReplayWindow::SetupAnimatedProp(
     auto clip = std::make_shared<GW::Animation::AnimationClip>(std::move(*clipOpt));
     clip->BuildAnimationGroups();
 
+    // An ambient loop (segment hash 0, first segment) on a clip with no segment table at all
+    // (Imperial Isle's swaying trees): one segment over its whole key span, looped.
+    if (clip->animationSegments.empty() && segmentHash == 0 && segmentFallbackIndex == 0)
+    {
+        GW::Animation::AnimationSegmentEntry whole;
+        whole.startTime = static_cast<uint32_t>(clip->minTime);
+        whole.endTime = static_cast<uint32_t>(clip->maxTime);
+        clip->animationSegments.push_back(whole);
+    }
+
     const auto& segments = clip->animationSegments;
     // Doors carry a closed+open segment pair, but some ambient looping props
     // (e.g. Druid's Isle 0x1504E) ship a single segment that just loops.
