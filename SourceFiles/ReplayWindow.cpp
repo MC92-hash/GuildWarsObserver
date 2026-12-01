@@ -2473,6 +2473,7 @@ void ReplayWindow::StepLoadInit()
     map_renderer->SetSkyHeight(0);
 
     m_terrain = std::move(terrain);
+    BuildShoreWaves();
 
     // Prepare for prop loading phases
     m_totalPropFilenames = static_cast<int>(m_mapFile.prop_filenames_chunk.array.size()

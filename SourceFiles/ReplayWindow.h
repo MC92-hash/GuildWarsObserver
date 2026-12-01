@@ -1151,6 +1151,9 @@ private:
     // the gate it controls (only submesh 0 animates; bone 1 locked).
     bool m_frozenLeverModelLoaded = false;
     void SetupFrozenGateLockProps();
+    // The waves that roll up the shores (the map file's shore chunk), built as GWMB builds them and
+    // drawn by MapRenderer with the water. Needs m_terrain (the strips face the lower side).
+    void BuildShoreWaves();
     std::vector<FrozenGateCandidate> m_frozenLeverCandidates;
 
     // --- Frozen Isle lever gates: assign each shared-model prop its door type by nearest

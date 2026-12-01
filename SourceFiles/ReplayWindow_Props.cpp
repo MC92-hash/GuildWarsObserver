@@ -2,6 +2,7 @@
 #include "TeamColors.h"
 #include "ReplayWindow.h"
 #include "AssetBlacklist.h"
+#include "RunLog.h"
 #include "MatchRatings.h"
 #include "MatchNotes.h"
 #include "MatchBookmarks.h"
@@ -4331,4 +4332,127 @@ void ReplayWindow::UpdateDoorAnimations()
         if (m_replayCtx.isPlaying && ap.controller->IsPlaying())
             ap.controller->Update(frameDt * m_replayCtx.playbackSpeed);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Shore waves. Each shore sub-chunk is a polyline along the waterline; a strip runs from it 220
+// units out over the water, u along the shore (0.00228 per unit), v 0 on the shore and 1 out in
+// the water. The shore shader scrolls the wave texture across it at the sub-chunk's wave speed,
+// on the shader clock (the replay's timeline). Ported from GWMB's map loading.
+// ---------------------------------------------------------------------------
+void ReplayWindow::BuildShoreWaves()
+{
+    if (!m_mapRenderer || !m_terrain || !m_datManager || !m_hashIndex)
+        return;
+
+    auto* map_renderer = m_mapRenderer.get();
+    const auto& shore_filenames = m_mapFile.shore_filenames.array;
+    std::vector<ID3D11ShaderResourceView*> shore_textures(shore_filenames.size(), nullptr);
+    for (size_t i = 0; i < shore_filenames.size(); i++)
+    {
+        const auto& filename = shore_filenames[i].filename;
+        const auto decoded = decode_filename(filename.id0, filename.id1);
+        int texture_id = map_renderer->GetTextureManager()->GetTextureIdByHash(decoded);
+        if (texture_id < 0)
+        {
+            const auto it = m_hashIndex->find(decoded);
+            if (it == m_hashIndex->end() || it->second.empty())
+                continue;
+            const DatTexture dt = m_datManager->parse_ffna_texture_file(it->second.at(0));
+            if (dt.width <= 0 || dt.height <= 0)
+                continue;
+            if (FAILED(map_renderer->GetTextureManager()->CreateTextureFromRGBA(
+                    dt.width, dt.height, dt.rgba_data.data(), &texture_id, decoded)) || texture_id < 0)
+                continue;
+        }
+        shore_textures[i] = map_renderer->GetTextureManager()->GetTexture(texture_id);
+    }
+
+    Terrain* terrain = m_terrain.get();
+    constexpr float kOffset = 220.0f;
+    // The point out in the water: perpendicular to the shore direction, on whichever side the
+    // ground is lower.
+    const auto waterSide = [terrain](const Vertex2& from, const Vertex2& at, XMFLOAT2 dir, const Vertex2& sample_b,
+                                     float height) {
+        const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+        if (len > 0.f) { dir.x /= len; dir.y /= len; }
+        const XMFLOAT2 off{dir.y * kOffset, -dir.x * kOffset};
+        const float h0 = terrain->get_height_at(from.x - off.x, from.y - off.y);
+        const float h1 = terrain->get_height_at(sample_b.x + off.x, sample_b.y + off.y);
+        return h0 < h1 ? GWVertex({at.x - off.x, height, at.y - off.y}, {0.f, 1.f, 0.f}, {0.f, 1.f})
+                       : GWVertex({at.x + off.x, height, at.y + off.y}, {0.f, 1.f, 0.f}, {0.f, 1.f});
+    };
+    const auto twoPoints = [&](const Vertex2& p1, const Vertex2& p2, float h) {
+        return waterSide(p1, p1, {p2.x - p1.x, p2.y - p1.y}, p2, h);
+    };
+    const auto threePoints = [&](const Vertex2& p1, const Vertex2& p2, const Vertex2& p3, float h) {
+        const XMFLOAT2 d{((p2.x - p1.x) + (p3.x - p2.x)) * 0.5f, ((p2.y - p1.y) + (p3.y - p2.y)) * 0.5f};
+        return waterSide(p1, p2, d, p2, h);
+    };
+
+    constexpr float kU = 0.00228122458f;
+    const float waterLevel = map_renderer->GetWaterLevel();
+    constexpr float kAboveWater = 3.0f;
+    std::vector<Mesh> meshes;
+    std::vector<PerObjectCB> cbs;
+    for (const auto& sub : m_mapFile.shore_chunk.subchunks)
+    {
+        const auto& v = sub.vertices;
+        if (v.size() <= 2)
+            continue;
+        // GW's y points down. A strip level with the water plane z-fights with it (the central pool
+        // of Druid's Isle flickered), so it lies a little above whichever is higher.
+        const float h = std::max(-sub.shore_land_vertex_height, waterLevel) + kAboveWater;
+        std::vector<GWVertex> verts;
+        std::vector<uint32_t> idx;
+
+        GWVertex first = twoPoints(v[0], v[1], h);
+        first.tex_coord0 = {0, 1};
+        verts.push_back(GWVertex({v[0].x, h, v[0].y}, {0, 1, 0}, {0, 0}));
+        verts.push_back(first);
+        float len = LengthXMFLOAT2({v[0].x - v[1].x, v[0].y - v[1].y});
+        idx.insert(idx.end(), {1, 0, 2});
+
+        for (size_t j = 1; j + 1 < v.size(); j++)
+        {
+            const float u = kU * len;
+            len += LengthXMFLOAT2({v[j].x - v[j + 1].x, v[j].y - v[j + 1].y});
+            GWVertex out = threePoints(v[j - 1], v[j], v[j + 1], h);
+            out.tex_coord0 = {u, 1};
+            verts.push_back(GWVertex({v[j].x, h, v[j].y}, {0, 1, 0}, {u, 0}));
+            verts.push_back(out);
+            const uint32_t k = static_cast<uint32_t>(verts.size()) - 2;
+            idx.insert(idx.end(), {k - 1, k, k + 1, k + 1, k, k + 2});
+        }
+
+        const float u = kU * len;
+        GWVertex last = twoPoints(v.back(), v[v.size() - 2], h);
+        last.tex_coord0 = {u, 1};
+        verts.push_back(GWVertex({v.back().x, h, v.back().y}, {0, 1, 0}, {u, 0}));
+        verts.push_back(last);
+        const uint32_t k = static_cast<uint32_t>(verts.size()) - 1;
+        idx.insert(idx.end(), {k - 2, k - 1, k});
+
+        Mesh mesh;
+        mesh.vertices = std::move(verts);
+        mesh.indices = std::move(idx);
+        mesh.num_textures = 0;
+        mesh.should_cull = false;
+        mesh.blend_state = BlendState::AlphaBlend;
+        meshes.push_back(std::move(mesh));
+
+        PerObjectCB cb;
+        for (size_t t = 0; t < shore_textures.size() && t < 32; t++)
+        {
+            cb.texture_indices[t / 4][t % 4] = 0;
+            cb.texture_types[t / 4][t % 4] = shore_textures[t] == nullptr ? 0xFF : 0;
+        }
+        cb.shore_max_alpha = sub.max_alpha;
+        cb.shore_wave_speed = sub.wave_speed;
+        cb.num_uv_texture_pairs = static_cast<uint32_t>(shore_textures.size());
+        cbs.push_back(cb);
+    }
+
+    map_renderer->SetShore(meshes, shore_textures, cbs, PixelShaderType::Shore);
+    RunLog::Line("shore: %zu wave strip(s), %zu texture(s)", meshes.size(), shore_textures.size());
 }
