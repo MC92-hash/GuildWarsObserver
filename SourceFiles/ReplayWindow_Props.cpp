@@ -58,7 +58,8 @@ void ReplayWindow::SetupAnimatedProp(
     const std::unordered_map<size_t, uint32_t>& submeshBoneOverride,
     uint32_t loopStartUnits,
     uint32_t loopEndUnits,
-    const std::vector<int32_t>* boneParents)
+    const std::vector<int32_t>* boneParents,
+    bool ungroupedAsGroupZero)
 {
     if (!m_datManager || !m_hashIndex || !m_mapRenderer)
         return;
@@ -193,7 +194,7 @@ void ReplayWindow::SetupAnimatedProp(
 
             vertexBoneGroups.reserve(geomModel.vertices.size());
             for (const auto& mv : geomModel.vertices)
-                vertexBoneGroups.push_back(mv.group);
+                vertexBoneGroups.push_back(!mv.has_group && ungroupedAsGroupZero ? 0u : mv.group);
         }
 
         auto skinnedVerts = AnimationPanelState::CreateSkinnedVertices(
