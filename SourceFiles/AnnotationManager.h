@@ -120,7 +120,17 @@ public:
 
     bool IsBookmarkPopupActive() const { return m_bookmarkPopupOpen || m_renamePopupOpen; }
 
+    // The replay tour's example: an arrow, a circle and a freehand line, laid on the ground under the
+    // screen on the next Update and drawn in one after the other. Kept apart from `drawings`, so the
+    // eraser, Undo and Clear All never touch it; off takes it away.
+    void ShowExample(bool on);
+
 private:
+    bool m_exampleWanted = false;
+    double m_exampleAt = 0.0;                 // when it was laid (ImGui time)
+    std::vector<MapDrawing> m_example;
+    void LayExample(const Terrain* terrain, DirectX::XMMATRIX viewProj, float vpW, float vpH);
+
     float m_toastTimer     = 0.f;
     bool  m_toastTriggered = false;
     bool  m_prevToolbarVisible = false;

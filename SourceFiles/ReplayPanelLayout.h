@@ -2,6 +2,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "ui/DiscoveryTour.h"
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -110,6 +111,10 @@ public:
 
 	void TrackWindowDirect(const char* key, ImVec2 pos, ImVec2 size)
 	{
+		// The discovery tour can point at any panel that keeps its place (ui/DiscoveryTour.h).
+		if (tour::Wanted())
+			tour::AnchorRect((std::string("replay.panel.") + key).c_str(), pos, ImVec2(pos.x + size.x, pos.y + size.y));
+
 		auto it = m_states.find(key);
 		if (it == m_states.end())
 		{

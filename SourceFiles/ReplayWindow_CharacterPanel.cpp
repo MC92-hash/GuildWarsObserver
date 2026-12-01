@@ -1497,6 +1497,11 @@ void ReplayWindow::DrawCharacterPanels()
         ImGui::SetNextWindowSize(ImVec2(kColPlayersMin + kColItems + kNameW + kRunesGap + kColRunes + 90.f, 620.f),
                                  ImGuiCond_FirstUseEver);
         const bool shown = ImGui::Begin(title.c_str(), &panel.open);
+        // The discovery tour's character step points at this one (ReplayWindow_Tour.cpp).
+        if (m_tourCharacterUid != 0 && panel.uid == m_tourCharacterUid)
+            tour::AnchorRect("replay.panel.character", ImGui::GetWindowPos(),
+                             ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x,
+                                    ImGui::GetWindowPos().y + ImGui::GetWindowSize().y));
         if (!shown)
         {
             ImGui::End();
