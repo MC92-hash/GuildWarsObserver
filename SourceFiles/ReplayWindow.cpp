@@ -5119,14 +5119,18 @@ void ReplayWindow::StepPlaceProps()
                             /*staticBones*/ { 2 },
                             /*driverBone*/ 1,
                             /*mirrorBones*/ { 0 },
-                            /*staticSubmeshes*/ { 0, 1 },
+                            /*staticSubmeshes*/ { 1 },
                             /*driverRemapBones*/ {},
                             /*hiddenSubmeshes*/ {},
                             /*unlockedBones*/ {},
                             /*openSegHash*/ 0x303419C9,
                             /*lockRoot*/ false,
                             /*closeSegHash*/ 0,
-                            /*ctrlLockedBones*/ { 0 });
+                            /*ctrlLockedBones*/ { 0 },
+                            /*mirrorHingeBone*/ -1,
+                            // Submesh 0, the barbed wire across the top, swings with the right leaf
+                            // (owner, against the reference viewer, 2026-12-01).
+                            /*mirrorSubmeshes*/ { 0 });
                     }
                     else if (fileHash == 0x32F5C)
                     {
@@ -5145,7 +5149,12 @@ void ReplayWindow::StepPlaceProps()
                             /*openSegHash*/ 0x303419C9,
                             /*lockRoot*/ false,
                             /*closeSegHash*/ 0,
-                            /*ctrlLockedBones*/ {});
+                            /*ctrlLockedBones*/ {},
+                            /*mirrorHingeBone*/ -1,
+                            /*mirrorSubmeshes*/ {},
+                            // The barbed wire and the frame carry no per-vertex group: read as the
+                            // client does (group 0), each wire half rides its leaf.
+                            /*ungroupedAsGroupZero*/ true);
                     }
                 }
 

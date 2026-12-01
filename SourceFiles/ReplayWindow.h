@@ -528,7 +528,11 @@ private:
                               bool lockRoot = false,
                               uint32_t closeSegHash = 0,
                               const std::vector<uint32_t>& ctrlLockedBones = {},
-                              int mirrorHingeBone = -1);
+                              int mirrorHingeBone = -1,
+                              const std::vector<size_t>& mirrorSubmeshes = {},
+                              // A vertex without a group field reads as group 0, as in the client.
+                              // Off by default: every other door was tuned with those on bone 0.
+                              bool ungroupedAsGroupZero = false);
 
     // Procedural double-hinge door for a broken rig: the two visible panels are rigged
     // to static bones (the .dat never swings them), so instead of borrowing another
