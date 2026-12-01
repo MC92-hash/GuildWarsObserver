@@ -2,6 +2,7 @@
 #include "TeamColors.h"
 #include "ReplayWindow.h"
 #include "AssetBlacklist.h"
+#include "MapAmbientProps.h"
 #include "RunLog.h"
 #include "MapLightModel.h"
 #include "ui/DiscoveryTour.h"
@@ -3098,6 +3099,26 @@ void ReplayWindow::StepPlaceProps()
                     SetupAnimatedProp(i, *modelFilePtr, fileHash,
                                       propMeshes, perObjectCBs, meshIds,
                                       perMeshTexIds, pst, segHash, segFallback);
+                }
+                else if (const MapAmbientProp* ambient = FindMapAmbientProp(fileHash))
+                {
+                    // Every hall's ambient loops (MapAmbientProps.h). The submeshes the effect player
+                    // took above stay off the animated copy too.
+                    const size_t before = m_mapRenderer->GetAnimatedProps().size();
+                    std::vector<int32_t> parents;
+                    const bool clientParents = AgentEffectsClientBoneParents(fileHash, parents);
+                    SetupAnimatedProp(i, *modelFilePtr, fileHash, propMeshes, perObjectCBs, meshIds,
+                                      perMeshTexIds, pst, 0, 0, 0, {}, ambient->startUnits, ambient->endUnits,
+                                      clientParents ? &parents : nullptr);
+                    auto& animProps = m_mapRenderer->GetAnimatedProps();
+                    if (animProps.size() > before && effectSubmeshes != 0)
+                    {
+                        auto& last = animProps.back();
+                        last.submeshVisibility.assign(propMeshes.size(), true);
+                        for (size_t s = 0; s < propMeshes.size() && s < 32; s++)
+                            if ((effectSubmeshes >> s) & 1u)
+                                last.submeshVisibility[s] = false;
+                    }
                 }
 
                 // Warrior's Isle base gates (0x1F1EE). Submeshes 3 and 4 are the
