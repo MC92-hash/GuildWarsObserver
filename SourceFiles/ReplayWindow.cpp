@@ -7573,6 +7573,7 @@ void ReplayWindow::Update(double elapsedMs)
     m_mapRenderer->m_cameraGroundClearance =
         (m_cameraMode == CameraMode::FollowAgent) ? kFollowGroundClearance : -1.f;
     m_mapRenderer->m_replayPlaybackSpeed = m_replayCtx.playbackSpeed;
+    m_mapRenderer->m_replayTimelineSeconds = std::max(0.0, static_cast<double>(m_debugTimeline));
     // The map's fog and light are a blend of the environment regions the viewpoint is inside, so
     // they move with the camera. Cheap: a handful of squared distances over at most eight circles,
     // then four scalar setters. Before Update(dt), which is what uploads the per-frame buffer.
