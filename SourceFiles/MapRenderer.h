@@ -109,6 +109,9 @@ public:
 
     bool m_disableMovementInput = false;
     float m_replayPlaybackSpeed = 1.0f;
+    // The replay's timeline in seconds, or < 0 outside a replay. When set, a looping background
+    // prop's pose is read off it: paused with the replay, at its speed, the same pose after a seek.
+    double m_replayTimelineSeconds = -1.0;
     // THE GROUND FLOOR OF THE USER CAMERA: when >= 0, the camera is held at least this far above the
     // terrain under it after every move of the frame (wheel, drag, keyboard), so it can never be
     // panned or zoomed underground. < 0 = off. Gw.exe pushes its own camera out of the terrain with
@@ -1105,6 +1108,9 @@ public:
     {
         static double time_elapsed = 0;
         time_elapsed += dt_seconds;
+        // The shaders' clock (water, shore, sky, clouds): a replay's own timeline when one is set, so a
+        // paused replay is a still frame and the playback speed applies; real time otherwise.
+        const double shader_time = m_replayTimelineSeconds >= 0.0 ? m_replayTimelineSeconds : time_elapsed;
 
         if (!m_disableMovementInput)
         {
@@ -1173,7 +1179,7 @@ public:
         // Update per frame CB
         PerFrameCB frameCB;
         frameCB.directionalLight = m_directionalLight;
-        frameCB.time_elapsed = time_elapsed;
+        frameCB.time_elapsed = shader_time;
         frameCB.fog_color_rgb[0] = m_clear_color.x;
         frameCB.fog_color_rgb[1] = m_clear_color.y;
         frameCB.fog_color_rgb[2] = m_clear_color.z;
@@ -1193,7 +1199,7 @@ public:
             (static_cast<uint32_t>(GuiGlobalConstants::IsClassicMapLight() ? 1u : 0u) << 5);
         frameCB.should_render_flags |= (static_cast<uint32_t>(m_natural_map_light) << 6);
         frameCB.map_light_gain = m_map_light_gain_in_use;
-        m_last_time_elapsed = time_elapsed;
+        m_last_time_elapsed = shader_time;
 
 
         // Update the per frame constant buffer
@@ -1236,7 +1242,23 @@ public:
             if (!ap.active || !ap.controller)
                 continue;
             if (ap.doorType == 0)
-                ap.controller->Update(static_cast<float>(dt_seconds) * m_replayPlaybackSpeed);
+            {
+                // A looping background prop (trees, the Druid's Isle ambient prop): its pose is a
+                // function of the replay's clock. Props driven by events (paused, or playing once)
+                // keep their own controller.
+                const size_t seg = ap.controller->GetCurrentSegmentIndex();
+                if (m_replayTimelineSeconds >= 0.0 && ap.clip && ap.controller->IsPlaying() &&
+                    ap.controller->IsLooping() && seg < ap.clip->animationSegments.size() &&
+                    ap.clip->animationSegments[seg].endTime > ap.clip->animationSegments[seg].startTime)
+                {
+                    const auto& s = ap.clip->animationSegments[seg];
+                    const double span = static_cast<double>(s.endTime - s.startTime);
+                    const double phase = std::fmod(m_replayTimelineSeconds * 100000.0, span);
+                    ap.controller->SetTime(static_cast<float>(s.startTime + phase));
+                }
+                else
+                    ap.controller->Update(static_cast<float>(dt_seconds) * m_replayPlaybackSpeed);
+            }
 
             const auto& srcMatrices = ap.controller->GetBoneMatrices();
 
