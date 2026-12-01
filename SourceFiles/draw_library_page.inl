@@ -4050,7 +4050,7 @@ static void TickTourStatsDemo()
     s_tourStats.next = ImGui::GetTime() + kTourStatsEvery;
 }
 
-static bool TourAction(const char* action, bool start)
+static bool TourAction(const char* action, bool start, const void* /*window: the Library has one*/)
 {
     const std::string a = action;
     if (a == "details.stats" || a == "details.map")

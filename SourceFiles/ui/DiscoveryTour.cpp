@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 // The look, the state and the steps of the discovery tour (DiscoveryTour.h).
 
@@ -19,12 +20,22 @@ namespace
 {
 // ─── The steps ───────────────────────────────────────────────────────────────
 //
-// Draft wording: the owner rewrites it. An anchor list is one or more anchor names joined by '|'
-// (the cut-out covers them all); none is a card in the middle of the screen. A Peek step has no
-// dim at all: the screen its action opened is the thing to look at, the card sits at the bottom.
-// An action is the host's (SetActions): done as the step opens, undone as it closes.
+// Draft wording: the owner rewrites it.
+//
+// ANCHORS. Names joined by '|' make one cut-out that covers them all; '+' starts another one (a
+// button and the panel it opened). A cut-out written "~name" is kept clear, neither dimmed nor
+// under the card, but not outlined (the party window beside the meter a step shows). No anchor is
+// a card in the middle of the screen. The card sits by the last cut-out, the number on the first.
+//
+// A Peek step has no dim at all: what its action put on screen is the thing to look at. Its
+// cut-outs are still outlined; with none, the card sits at the bottom.
+//
+// BODY. A line holding a tab is a row: its text, then key caps ('|' between two keys; none, no
+// cap). A line starting with "+ " or "- " hangs from its sign. {name} is the host's key for that
+// shortcut (Host::keyName). An action is the host's (SetActions): done as the step opens, undone as
+// it closes.
 
-enum class Kind { Read, PressPlay, PressSearch, Peek };
+enum class Kind { Read, PressSearch, Peek };
 
 struct Step
 {
@@ -87,33 +98,93 @@ const Step kLibrarySteps[] = {
       "Open a match to get the replay tour.\nHelp > Take the tour again brings this back.", nullptr, Kind::Read },
 };
 
+// The play bar first, then the ribbon from left to right (owner, 2026-12-01). Piano Roll comes after
+// the camera although its button sits before it, and the search closes the ribbon part.
 const Step kReplaySteps[] = {
-    { "replay.bar.##PlayPause|replay.bar.##Speed", "Play",
-      "Play and pause here. The speed goes from 0.25x to 8x.", nullptr, Kind::PressPlay },
-    { "replay.bar.##Scrub", "Jump around",
-      "Drag to move in time. Right-click to add a bookmark or copy a link to that moment.", nullptr, Kind::Read },
-    { "replay.ribbon.group.Overlays", "What's on screen",
-      "Turn names, skill icons, range rings and fog of war on and off.", nullptr, Kind::Read },
-    { "replay.ribbon.Skill Lasers", "Who's casting at whom",
-      "Lasers draw a line from each caster to their target, so you can see a spike come together.",
-      nullptr, Kind::Read },
-    { "replay.ribbon.Lord damage", "Lord damage",
-      "Who hit the Guild Lord, with which skills. It counts at the 28:00 tiebreak. "
-      "The Combat Log, Stats and Breakdown sit next to it.",
-      "Who hit the Guild Lord, with which skills. It shows once you reveal the result. "
-      "The Combat Log, Stats and Breakdown sit next to it.", Kind::Read },
-    { "replay.ribbon.search", "Can't find a button?",
-      "The search finds every panel and option.", nullptr, Kind::PressSearch },
-    { "replay.ribbon.group.Camera", "Camera",
-      "Let the auto camera follow the action, or right-click any player and choose Follow player.",
-      nullptr, Kind::Read },
+    { "replay.bar.##Stars|replay.bar.##Speed", "The replay bar",
+      "Play or pause\t{playPause}\n"
+      "1 s back or forward, hold the key to keep going\tLeft|Right\n"
+      "5 s back or forward\t{rewind5s}|{forward5s}\n"
+      "30 s back or forward\tDown|Up\n"
+      "Playback speed, from 0.25x to 8x\t{speedDown}|{speedUp}\n"
+      "Stop: back to the start\t\n"
+      "Mute, and the game volume\t\n"
+      "Stars: rate the match\t", nullptr, Kind::Read },
+    { "replay.bar.##Scrub", "Match timeline",
+      "Click or drag anywhere on the timeline to jump to that moment. A tick marks every minute, "
+      "and your bookmarks show on it.",
+      "Click or drag anywhere on the timeline to jump to that moment. While the result is hidden it "
+      "always runs to 30:00, so its length gives nothing away.", Kind::Read },
     { "replay.bar.##Highlights", "Short on time?",
-      "Highlights plays only the key moments.",
+      "Highlights plays only the key moments.\n"
+      "Highlights on or off\t{toggleHighlights}\n"
+      "Previous or next moment\t{prevHighlight}|{nextHighlight}",
       "Highlights plays only the key moments. It unlocks once you reveal the result.", Kind::Read },
     { "replay.bar.##Share|replay.bar.##ShareMore", "Share a moment",
-      "Copy a link to this exact moment and camera, or make a GIF clip.", nullptr, Kind::Read },
-    { "replay.ribbon.Settings", "Make it yours",
-      "Graphics, interface and keyboard shortcuts live here.", nullptr, Kind::Read },
+      "Copy a link to this exact moment and camera, or make a GIF clip from the arrow.\n"
+      "Make a GIF clip\tAlt+X", nullptr, Kind::Read },
+    { "replay.ribbon.group.Overlays", "What's on screen",
+      "Switch between 3D characters and team cylinders, and turn name plates, skill icons, skill "
+      "targets (lasers / beams), the range indicator and fog of war on and off. Skill targets draw a "
+      "beam from each caster to the target of their skill, so you can see a spike come together.\n"
+      "Skill target filters\t{toggleSkillLasers}\n"
+      "Range indicator\t{toggleRangeRings}\n"
+      "Fog of war\t{toggleFogOfWar}", nullptr, Kind::Read },
+    { "replay.ribbon.Morale+replay.panel.morale", "Morale",
+      "Each team's average morale through the match, from +10% down to the -60% floor: click the "
+      "chart to jump to that moment. Unfold the table under it for every player's morale, deaths and boosts.\n"
+      "- a death costs 15%\n"
+      "+ a morale boost gives 10%\n"
+      "+ each enemy killed gives 2% back to the living players under 0%\n"
+      "Morale panel\t{toggleMoralePanel}", nullptr, Kind::Read, "open.morale" },
+    { "replay.ribbon.Lord damage+replay.panel.lord_damage", "Lord damage",
+      "If neither Guild Lord dies, the guild with the higher score at 28:00 wins. Each guild's score so far:\n"
+      "+ its damage on the enemy Guild Lord, only 20% of it within 10.5 s of his Entourage\n"
+      "+ 30 for each attack on him that misses under Blind or a miss hex\n"
+      "- 50 for each enchantment or weapon spell cast on its own lord, 300 while that lord's Entourage is up\n"
+      "Blocks and life steal count for nothing. Hover any value in the panel for its details.\n"
+      "Lord damage panel\t{toggleLordDamage}", nullptr, Kind::Read, "open.lord" },
+    { "replay.ribbon.group.Camera", "Camera",
+      "Let the auto camera follow the action, or right-click any player and choose Follow player. "
+      "Top View looks straight down on the map, like a tactical board. Split Camera adds a second, "
+      "smaller view, so you can watch two places at once.\n"
+      "Auto camera on or off\t{toggleAutoCamera}\n"
+      "Top view\t{toggleTopView}\n"
+      "Minimap\t{toggleMinimap}", nullptr, Kind::Read },
+    { "replay.ribbon.Piano Roll+replay.panel.piano_roll", "Piano Roll",
+      "Every player's skills on one shared timeline, like a piano roll: compare cast timing, overlaps "
+      "and cooldowns. Spikes, 3 or more enemy damage skills on one player within 1.5 s, are boxed, "
+      "and their cards show how fast the Monks answered.\n"
+      "Piano Roll\t{togglePianoRoll}", nullptr, Kind::Read, "open.piano" },
+    { "~replay.panel.team1_party+replay.team1_party.effects", "Party window: effects and morale",
+      "Each party window has four buttons. The first shows every player's enchantments, hexes and "
+      "conditions, and their morale, beside their row.", nullptr, Kind::Peek, "party.effects" },
+    { "~replay.panel.team1_party+replay.team1_party.damage", "Party window: damage",
+      "The damage each player has dealt so far, as a bar beside their row, with the team's total above.",
+      nullptr, Kind::Peek, "party.damage" },
+    { "~replay.panel.team1_party+replay.team1_party.heal", "Party window: healing",
+      "The healing each player has done so far, with the team's total above.",
+      nullptr, Kind::Peek, "party.heal" },
+    { "~replay.panel.team1_party+replay.team1_party.energy", "Party window: energy",
+      "Each player's energy, in a thin bar under their health.", nullptr, Kind::Peek, "party.energy" },
+    { "replay.ribbon.Event Timeline+replay.panel.event_timeline", "Event Timeline",
+      "The match's big moments on one strip: deaths, flag stand and shrine captures, catapults, broken "
+      "gates and doors. Click one to jump to it. The two lines are each team's health pool over time.\n"
+      "Event Timeline\t{toggleEventTimeline}", nullptr, Kind::Read, "open.timeline" },
+    { "replay.ribbon.Character Panel+replay.panel.character", "Character panel",
+      "One player's weapons and armour, laid out like the in-game inventory: every skin and dye, and "
+      "the runes and insignias their health points to. Pick the player in the list on the left; press "
+      "the button again for a second panel, to compare two players.", nullptr, Kind::Read, "open.character" },
+    { "replay.panel.draw_toolbar", "Draw on the map",
+      "Arrows, circles and freehand lines on the ground, to mark up a rotation or a play while you "
+      "review or cast: here are three. The eraser takes one off; Cursor or Esc goes back to moving "
+      "the camera.\n"
+      "Drawing toolbar\t{toggleDrawingBar}", nullptr, Kind::Peek, "draw.example" },
+    { "replay.ribbon.group.Settings", "Options",
+      "The Sound FX mixer, then graphics, interface preferences and the keyboard shortcuts: every key "
+      "in this tour can be changed there.", nullptr, Kind::Read },
+    { "replay.ribbon.search", "Can't find a button?",
+      "The search finds every panel and option.", nullptr, Kind::PressSearch },
     { nullptr, "Enjoy the match",
       "File > Take the replay tour brings this back.", nullptr, Kind::Read },
 };
@@ -131,7 +202,7 @@ const TourDef kTours[2] = {
     { kLibrarySteps, IM_ARRAYSIZE(kLibrarySteps), "New here? Take a quick tour",
       "One minute to see where everything is.", "library.search" },
     { kReplaySteps, IM_ARRAYSIZE(kReplaySteps), "First replay? A quick tour",
-      "One minute to see the controls.", "replay.bar.##PlayPause" },
+      "A few minutes to see the controls and the panels.", "replay.bar.##PlayPause" },
 };
 
 const TourDef& Def(Tour t) { return kTours[static_cast<int>(t)]; }
@@ -184,6 +255,14 @@ double Now() { return GetTickCount64() / 1000.0; }
 
 // ─── What runs ───────────────────────────────────────────────────────────────
 
+// One cut-out: outlined, or only kept clear ("~name").
+struct Hole
+{
+    ImVec2 a, b;
+    bool outlined = true;
+};
+constexpr int kMaxHoles = 4;
+
 struct Run
 {
     bool active = false;
@@ -193,11 +272,10 @@ struct Run
     int step = 0;
     int dir = 1;
     bool entered = false;           // the step's first frame has been seen
-    bool playingAtStart = false;
     bool searchAtStart = false;
-    float missing = 0.0f;           // seconds the step's anchor has been absent
-    bool rectValid = false;
-    ImVec2 ra, rb;                  // the cut-out as drawn (glides to the step's)
+    float missing = 0.0f;           // seconds the step's anchors have been absent
+    int holeCount = 0;              // the cut-outs as drawn (they glide to the step's); 0 = none yet
+    Hole holes[kMaxHoles];
 };
 
 struct Card
@@ -211,13 +289,14 @@ Card s_card[2];
 ActionFn s_actions[2] = {};
 const char* s_actionOn = nullptr;   // the step action in force (undone when the step closes)
 Tour s_actionTour = Tour::Library;
+const void* s_actionWindow = nullptr;
 
 void UndoAction()
 {
     if (!s_actionOn) return;
     const char* a = s_actionOn;
     s_actionOn = nullptr;
-    if (ActionFn fn = s_actions[static_cast<int>(s_actionTour)]) fn(a, false);
+    if (ActionFn fn = s_actions[static_cast<int>(s_actionTour)]) fn(a, false, s_actionWindow);
 }
 bool s_answered[2] = {};            // answered this session ("Later" waits for the next launch)
 bool s_testCard[2] = {};
@@ -253,30 +332,77 @@ void GoTo(int step)
     s_run.missing = 0.0f;
 }
 
-// The union of a step's anchors on this frame; false if none is there. The windows that hold them
-// come to the front: a panel lying over the play bar must not fill the cut-out.
-bool StepRect(const CtxAnchors& c, const char* anchors, ImVec2& a, ImVec2& b)
+// A step's cut-outs on this frame ('+' between them, '|' joining names into one, '~' for one kept
+// clear but not outlined); returns how many are there. The windows that hold them come to the
+// front, the first cut-out's last: a panel lying over the play bar must not fill the cut-out, and
+// a panel the step opened must not cover the ribbon button that opens it.
+int StepHoles(const CtxAnchors& c, const char* anchors, Hole* out)
 {
-    bool any = false;
+    int n = 0;
+    ImGuiWindow* roots[16];
+    int rootCount = 0;
     const char* p = anchors;
     while (p && *p)
     {
-        const char* bar = std::strchr(p, '|');
-        const std::string name = bar ? std::string(p, bar) : std::string(p);
-        auto it = c.frame.find(name);
-        if (it != c.frame.end())
+        const char* plus = std::strchr(p, '+');
+        const char* end = plus ? plus : p + std::strlen(p);
+        Hole h;
+        if (*p == '~') { h.outlined = false; ++p; }
+        bool any = false;
+        while (p < end)
         {
-            if (it->second.root) ImGui::BringWindowToDisplayFront(it->second.root);
-            if (!any) { a = it->second.a; b = it->second.b; any = true; }
-            else
+            const char* bar = std::find(p, end, '|');
+            auto it = c.frame.find(std::string(p, bar));
+            if (it != c.frame.end())
             {
-                a = ImVec2(std::min(a.x, it->second.a.x), std::min(a.y, it->second.a.y));
-                b = ImVec2(std::max(b.x, it->second.b.x), std::max(b.y, it->second.b.y));
+                if (it->second.root && rootCount < IM_ARRAYSIZE(roots)) roots[rootCount++] = it->second.root;
+                if (!any) { h.a = it->second.a; h.b = it->second.b; any = true; }
+                else
+                {
+                    h.a = ImVec2(std::min(h.a.x, it->second.a.x), std::min(h.a.y, it->second.a.y));
+                    h.b = ImVec2(std::max(h.b.x, it->second.b.x), std::max(h.b.y, it->second.b.y));
+                }
             }
+            p = bar < end ? bar + 1 : end;
         }
-        p = bar ? bar + 1 : nullptr;
+        if (any && n < kMaxHoles) out[n++] = h;
+        p = plus ? plus + 1 : nullptr;
     }
-    return any;
+    for (int i = rootCount - 1; i >= 0; i--)
+        ImGui::BringWindowToDisplayFront(roots[i]);
+    return n;
+}
+
+bool Overlap(const ImVec2& a0, const ImVec2& b0, const ImVec2& a1, const ImVec2& b1)
+{
+    return a0.x < b1.x && b0.x > a1.x && a0.y < b1.y && b0.y > a1.y;
+}
+
+// The dim over the screen less the cut-outs: the screen cut on every cut-out's edges, each cell
+// filled unless a cut-out holds it.
+void DrawDim(ImDrawList* dl, const ImVec2& v0, const ImVec2& v1, const Hole* holes, int n, ImU32 col)
+{
+    float xs[2 + 2 * kMaxHoles], ys[2 + 2 * kMaxHoles];
+    int nx = 0, ny = 0;
+    xs[nx++] = v0.x; xs[nx++] = v1.x;
+    ys[ny++] = v0.y; ys[ny++] = v1.y;
+    for (int i = 0; i < n; i++)
+    {
+        xs[nx++] = std::clamp(holes[i].a.x, v0.x, v1.x); xs[nx++] = std::clamp(holes[i].b.x, v0.x, v1.x);
+        ys[ny++] = std::clamp(holes[i].a.y, v0.y, v1.y); ys[ny++] = std::clamp(holes[i].b.y, v0.y, v1.y);
+    }
+    std::sort(xs, xs + nx);
+    std::sort(ys, ys + ny);
+    for (int i = 0; i + 1 < nx; i++)
+        for (int j = 0; j + 1 < ny; j++)
+        {
+            if (xs[i + 1] <= xs[i] || ys[j + 1] <= ys[j]) continue;
+            const ImVec2 m((xs[i] + xs[i + 1]) * 0.5f, (ys[j] + ys[j + 1]) * 0.5f);
+            bool cut = false;
+            for (int k = 0; k < n && !cut; k++)
+                cut = m.x > holes[k].a.x && m.x < holes[k].b.x && m.y > holes[k].a.y && m.y < holes[k].b.y;
+            if (!cut) dl->AddRectFilled(ImVec2(xs[i], ys[j]), ImVec2(xs[i + 1], ys[j + 1]), col);
+        }
 }
 
 ImU32 Accent(float alpha = 1.0f)
@@ -284,6 +410,158 @@ ImU32 Accent(float alpha = 1.0f)
     ImVec4 c = ui::kColorAccent;
     c.w *= alpha;
     return ImGui::ColorConvertFloat4ToU32(c);
+}
+
+// ─── The card's text ─────────────────────────────────────────────────────────
+
+// {name} replaced by the host's key for it.
+std::string ExpandKeys(const char* text, const Host& host)
+{
+    std::string out;
+    for (const char* p = text; *p; ++p)
+    {
+        const char* close = *p == '{' ? std::strchr(p, '}') : nullptr;
+        if (!close) { out += *p; continue; }
+        if (host.keyName)
+            if (const char* k = host.keyName(std::string(p + 1, close).c_str())) out += k;
+        p = close;
+    }
+    return out;
+}
+
+struct TextLine
+{
+    enum class Kind { Para, Bullet, Row } kind = Kind::Para;
+    std::string text;               // a bullet's without its sign
+    char sign = 0;
+    std::vector<std::string> keys;  // a row's caps
+    float keysW = 0.0f;
+    float h = 0.0f, gap = 0.0f;     // its height, then the space under it
+};
+
+// Word wrap at spaces only: ImGui's own also breaks after a '.', and split "10.5 s" in two.
+std::string WrapAtSpaces(const std::string& text, float width)
+{
+    std::string out, line;
+    for (size_t i = 0; i <= text.size();)
+    {
+        const size_t sp = text.find(' ', i);
+        const std::string word = text.substr(i, sp == std::string::npos ? std::string::npos : sp - i);
+        const std::string trial = line.empty() ? word : line + ' ' + word;
+        if (!line.empty() && ImGui::CalcTextSize(trial.c_str()).x > width)
+        {
+            out += line;
+            out += '\n';
+            line = word;
+        }
+        else
+            line = trial;
+        if (sp == std::string::npos) break;
+        i = sp + 1;
+    }
+    return out + line;
+}
+
+float CapWidth(const std::string& k, float s) { return ImGui::CalcTextSize(k.c_str()).x + 12.0f * s; }
+float CapGap(float s) { return 4.0f * s; }
+float BulletIndent(float s) { return 14.0f * s; }
+
+std::vector<TextLine> LayOutText(const std::string& body, float innerW, float s, float& height)
+{
+    std::vector<TextLine> lines;
+    const float lineH = ImGui::GetTextLineHeight();
+    const float capH = lineH + 4.0f * s;
+    size_t from = 0;
+    while (from <= body.size())
+    {
+        const size_t nl = body.find('\n', from);
+        const std::string line = body.substr(from, nl == std::string::npos ? std::string::npos : nl - from);
+        from = nl == std::string::npos ? body.size() + 1 : nl + 1;
+
+        TextLine L;
+        if (const size_t tab = line.find('\t'); tab != std::string::npos)
+        {
+            L.kind = TextLine::Kind::Row;
+            L.text = line.substr(0, tab);
+            size_t k = tab + 1;
+            while (k <= line.size())
+            {
+                const size_t bar = line.find('|', k);
+                std::string key = line.substr(k, bar == std::string::npos ? std::string::npos : bar - k);
+                if (!key.empty())
+                {
+                    L.keysW += (L.keys.empty() ? 0.0f : CapGap(s)) + CapWidth(key, s);
+                    L.keys.push_back(std::move(key));
+                }
+                k = bar == std::string::npos ? line.size() + 1 : bar + 1;
+            }
+            L.text = WrapAtSpaces(L.text, innerW - L.keysW - (L.keys.empty() ? 0.0f : 10.0f * s));
+            L.h = std::max(ImGui::CalcTextSize(L.text.c_str()).y + 2.0f * s, L.keys.empty() ? 0.0f : capH);
+            L.gap = 4.0f * s;
+        }
+        else if (line.size() >= 2 && (line[0] == '+' || line[0] == '-') && line[1] == ' ')
+        {
+            L.kind = TextLine::Kind::Bullet;
+            L.sign = line[0];
+            L.text = WrapAtSpaces(line.substr(2), innerW - BulletIndent(s));
+            L.h = ImGui::CalcTextSize(L.text.c_str()).y;
+            L.gap = 3.0f * s;
+        }
+        else
+        {
+            L.text = WrapAtSpaces(line, innerW);
+            L.h = line.empty() ? lineH * 0.5f : ImGui::CalcTextSize(L.text.c_str()).y;
+            L.gap = 7.0f * s;
+        }
+        lines.push_back(std::move(L));
+    }
+    height = 0.0f;
+    for (size_t i = 0; i < lines.size(); i++)
+        height += lines[i].h + (i + 1 < lines.size() ? lines[i].gap : 0.0f);
+    return lines;
+}
+
+void DrawText(ImDrawList* dl, const std::vector<TextLine>& lines, ImVec2 p, float innerW, float s)
+{
+    ImFont* font = ImGui::GetFont();
+    const float fs = ImGui::GetFontSize();
+    const float lineH = ImGui::GetTextLineHeight();
+    const float capH = lineH + 4.0f * s;
+    const ImU32 dim = ImGui::ColorConvertFloat4ToU32(ui::kColorTextDim);
+    const ImU32 text = ImGui::ColorConvertFloat4ToU32(ui::kColorText);
+    for (const TextLine& L : lines)
+    {
+        switch (L.kind)
+        {
+        case TextLine::Kind::Para:
+            dl->AddText(font, fs, p, dim, L.text.c_str());
+            break;
+        case TextLine::Kind::Bullet:
+        {
+            const char sign[2] = { L.sign, 0 };
+            dl->AddText(font, fs, p, Accent(1.0f), sign);
+            dl->AddText(font, fs, ImVec2(p.x + BulletIndent(s), p.y), dim, L.text.c_str());
+            break;
+        }
+        case TextLine::Kind::Row:
+        {
+            dl->AddText(font, fs, ImVec2(p.x, p.y + 2.0f * s), dim, L.text.c_str());
+            float x = p.x + innerW - L.keysW;
+            for (const std::string& k : L.keys)
+            {
+                const float w = CapWidth(k, s);
+                const ImVec2 a(x, p.y), b(x + w, p.y + capH);
+                dl->AddRectFilled(a, b, IM_COL32(255, 255, 255, 14), 4.0f * s);
+                dl->AddRect(a, b, Accent(0.45f), 4.0f * s);
+                const ImVec2 ts = ImGui::CalcTextSize(k.c_str());
+                dl->AddText(font, fs, ImVec2(std::floor(a.x + (w - ts.x) * 0.5f), p.y + 2.0f * s), text, k.c_str());
+                x += w + CapGap(s);
+            }
+            break;
+        }
+        }
+        p.y += L.h + L.gap;
+    }
 }
 
 float Scale() { return std::max(1.0f, ImGui::GetFontSize() / 15.0f); }
@@ -422,12 +700,11 @@ void DrawRun(const Host& host, const CtxAnchors& c)
     if (!s_run.entered)
     {
         s_run.entered = true;
-        s_run.playingAtStart = host.isPlaying;
         s_run.searchAtStart = host.searchOpen;
         if (st.action)
         {
             ActionFn fn = s_actions[static_cast<int>(s_run.tour)];
-            if (!fn || !fn(st.action, true))
+            if (!fn || !fn(st.action, true, s_run.window))
             {
                 RunLog::Line("tour: step %d (%s) refused, passed over", s_run.step + 1, st.action);
                 const int next = s_run.step + s_run.dir;
@@ -436,17 +713,21 @@ void DrawRun(const Host& host, const CtxAnchors& c)
             }
             s_actionOn = st.action;
             s_actionTour = s_run.tour;
+            s_actionWindow = s_run.window;
         }
     }
 
-    // Where the step points. A widget that is not on screen for half a second (a collapsed
-    // panel, an empty list) is passed over in the direction of travel.
-    ImVec2 ta, tb;
+    // Where the step points. A step none of whose widgets is on screen for half a second (a
+    // collapsed panel, an empty list) is passed over in the direction of travel. A panel the step
+    // opened draws from the next frame: until it does, the cut-outs that are there are shown.
+    Hole target[kMaxHoles];
+    int targetCount = 0;
     const bool centred = st.anchors == nullptr;
     const bool peek = st.kind == Kind::Peek;
     if (!centred)
     {
-        if (!StepRect(c, st.anchors, ta, tb))
+        targetCount = StepHoles(c, st.anchors, target);
+        if (targetCount == 0)
         {
             s_run.missing += dt;
             if (s_run.missing > 0.5f)
@@ -459,24 +740,38 @@ void DrawRun(const Host& host, const CtxAnchors& c)
         }
         s_run.missing = 0.0f;
         const float pad = 6.0f * s;
-        ta = ImVec2(std::max(v0.x + 2.0f, ta.x - pad), std::max(v0.y + 2.0f, ta.y - pad));
-        tb = ImVec2(std::min(v1.x - 2.0f, tb.x + pad), std::min(v1.y - 2.0f, tb.y + pad));
+        for (int i = 0; i < targetCount; i++)
+        {
+            target[i].a = ImVec2(std::max(v0.x + 2.0f, target[i].a.x - pad), std::max(v0.y + 2.0f, target[i].a.y - pad));
+            target[i].b = ImVec2(std::min(v1.x - 2.0f, target[i].b.x + pad), std::min(v1.y - 2.0f, target[i].b.y + pad));
+        }
     }
 
-    if (st.kind == Kind::PressPlay && host.isPlaying != s_run.playingAtStart) { GoTo(s_run.step + 1); return; }
     if (st.kind == Kind::PressSearch && host.searchOpen && !s_run.searchAtStart) { GoTo(s_run.step + 1); return; }
 
-    // The cut-out glides from the last step's place to this one's.
+    // The cut-outs glide from the last step's places to this one's (one for one; a step with
+    // another count of them starts where it is).
     if (!centred)
     {
-        if (!s_run.rectValid || s_test) { s_run.ra = ta; s_run.rb = tb; s_run.rectValid = true; }
+        if (s_run.holeCount != targetCount || s_test)
+        {
+            s_run.holeCount = targetCount;
+            std::copy(target, target + targetCount, s_run.holes);
+        }
         else
         {
             const float k = std::min(1.0f, dt * 14.0f);
-            s_run.ra = ImVec2(s_run.ra.x + (ta.x - s_run.ra.x) * k, s_run.ra.y + (ta.y - s_run.ra.y) * k);
-            s_run.rb = ImVec2(s_run.rb.x + (tb.x - s_run.rb.x) * k, s_run.rb.y + (tb.y - s_run.rb.y) * k);
+            for (int i = 0; i < targetCount; i++)
+            {
+                Hole& h = s_run.holes[i];
+                h.a = ImVec2(h.a.x + (target[i].a.x - h.a.x) * k, h.a.y + (target[i].a.y - h.a.y) * k);
+                h.b = ImVec2(h.b.x + (target[i].b.x - h.b.x) * k, h.b.y + (target[i].b.y - h.b.y) * k);
+                h.outlined = target[i].outlined;
+            }
         }
     }
+    const Hole* holes = s_run.holes;
+    const int holeCount = centred ? 0 : s_run.holeCount;
 
     if (!BeginLayer("##discovery_tour"))
     {
@@ -491,28 +786,25 @@ void DrawRun(const Host& host, const CtxAnchors& c)
     ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("##tour_block", vp->Size);
 
-    // The dim, with the hole.
+    // The dim, with the cut-outs (none on a Peek step: what it opened is the picture).
     const ImU32 dim = IM_COL32(0, 0, 0, 150);
-    if (peek)
-    {
-        // No dim: the page the step opened is the picture.
-    }
-    else if (centred)
-        dl->AddRectFilled(v0, v1, dim);
-    else
-    {
-        const ImVec2 a = s_run.ra, b = s_run.rb;
-        dl->AddRectFilled(v0, ImVec2(v1.x, a.y), dim);
-        dl->AddRectFilled(ImVec2(v0.x, b.y), v1, dim);
-        dl->AddRectFilled(ImVec2(v0.x, a.y), ImVec2(a.x, b.y), dim);
-        dl->AddRectFilled(ImVec2(b.x, a.y), ImVec2(v1.x, b.y), dim);
+    if (!peek)
+        DrawDim(dl, v0, v1, holes, holeCount, dim);
 
-        // The patch notes' highlight: a soft glow, the outline, the step's number.
+    // The patch notes' highlight round each outlined cut-out: a soft glow, the outline; the step's
+    // number on the first.
+    bool numbered = false;
+    for (int h = 0; h < holeCount; h++)
+    {
+        if (!holes[h].outlined) continue;
+        const ImVec2 a = holes[h].a, b = holes[h].b;
         const float r = 6.0f * s;
         for (int i = 3; i >= 1; i--)
             dl->AddRect(ImVec2(a.x - i * 2.0f * s, a.y - i * 2.0f * s), ImVec2(b.x + i * 2.0f * s, b.y + i * 2.0f * s),
                         Accent(0.10f * (4 - i)), r + i * 2.0f * s, 0, 2.0f * s);
         dl->AddRect(a, b, Accent(), r, 0, 2.0f * s);
+        if (numbered) continue;
+        numbered = true;
         const float br = 11.0f * s;
         const ImVec2 bc(std::max(v0.x + br + 2.0f, a.x), std::max(v0.y + br + 2.0f, a.y));
         dl->AddCircleFilled(bc, br + 1.5f * s, IM_COL32(20, 18, 14, 255), 24);
@@ -525,37 +817,65 @@ void DrawRun(const Host& host, const CtxAnchors& c)
 
     // The card.
     ImFont* titleFont = host.titleFont ? host.titleFont : ImGui::GetFont();
-    const char* body = (host.spoilersHidden && st.bodySpoilers) ? st.bodySpoilers : st.body;
+    const std::string body = ExpandKeys((host.spoilersHidden && st.bodySpoilers) ? st.bodySpoilers : st.body, host);
     std::string hint;
-    if (st.kind == Kind::PressPlay)   hint = std::string("Try it: press ") + (host.playKey ? host.playKey : "Space");
     if (st.kind == Kind::PressSearch) hint = "Try it: press Ctrl+F";
 
     const float padX = 18.0f * s, padY = 16.0f * s, gap = 8.0f * s;
-    const float cardW = std::min(380.0f * s, vp->Size.x - 24.0f * s);
+    const float cardW = std::min(400.0f * s, vp->Size.x - 24.0f * s);
     const float innerW = cardW - padX * 2.0f;
     const bool last = s_run.step == d.count - 1;
     const char* nextLabel = last ? "Done" : "Next";
     const float titleH = titleFont->FontSize;
-    const float bodyH = ImGui::CalcTextSize(body, nullptr, false, innerW).y;
+    float bodyH = 0.0f;
+    const std::vector<TextLine> lines = LayOutText(body, innerW, s, bodyH);
     const float hintH = hint.empty() ? 0.0f : ImGui::GetTextLineHeight() + 8.0f * s;
     const float buttonH = ImGui::GetFontSize() + 10.0f * s;
     const float cardH = padY + titleH + 8.0f * s + bodyH + hintH + 16.0f * s + buttonH + padY;
 
-    // Below the cut-out if it fits, else above, else beside it, kept on the screen.
+    // By the last cut-out (the panel a button opened), else by the first: below it if it fits,
+    // else above, else beside it, on the screen and clear of every cut-out; failing that, the
+    // first place on the screen.
     ImVec2 ca;
     const float m = 14.0f * s;
-    if (peek)
-        ca = ImVec2(v0.x + (vp->Size.x - cardW) * 0.5f, v1.y - cardH - 28.0f * s);
-    else if (centred)
-        ca = ImVec2(v0.x + (vp->Size.x - cardW) * 0.5f, v0.y + (vp->Size.y - cardH) * 0.45f);
+    if (holeCount == 0)
+    {
+        if (peek) ca = ImVec2(v0.x + (vp->Size.x - cardW) * 0.5f, v1.y - cardH - 28.0f * s);
+        else      ca = ImVec2(v0.x + (vp->Size.x - cardW) * 0.5f, v0.y + (vp->Size.y - cardH) * 0.45f);
+    }
     else
     {
-        const ImVec2 a = s_run.ra, b = s_run.rb;
-        const float cx = (a.x + b.x) * 0.5f - cardW * 0.5f;
-        if (b.y + m + cardH <= v1.y - 8.0f)       ca = ImVec2(cx, b.y + m);
-        else if (a.y - m - cardH >= v0.y + 8.0f)  ca = ImVec2(cx, a.y - m - cardH);
-        else if (b.x + m + cardW <= v1.x - 8.0f)  ca = ImVec2(b.x + m, (a.y + b.y) * 0.5f - cardH * 0.5f);
-        else                                      ca = ImVec2(a.x - m - cardW, (a.y + b.y) * 0.5f - cardH * 0.5f);
+        auto onScreen = [&](const ImVec2& p) {
+            return p.x >= v0.x + 8.0f && p.y >= v0.y + 8.0f && p.x + cardW <= v1.x - 8.0f && p.y + cardH <= v1.y - 8.0f;
+        };
+        auto clear = [&](const ImVec2& p) {
+            for (int h = 0; h < holeCount; h++)
+                if (Overlap(p, ImVec2(p.x + cardW, p.y + cardH), holes[h].a, holes[h].b)) return false;
+            return true;
+        };
+        auto clampX = [&](float x) { return std::clamp(x, v0.x + 8.0f, std::max(v0.x + 8.0f, v1.x - 8.0f - cardW)); };
+        auto clampY = [&](float y) { return std::clamp(y, v0.y + 8.0f, std::max(v0.y + 8.0f, v1.y - 8.0f - cardH)); };
+        bool found = false, anyOnScreen = false;
+        ImVec2 firstOnScreen;
+        const int order[2] = { holeCount - 1, 0 };
+        for (int o = 0; o < (holeCount > 1 ? 2 : 1) && !found; o++)
+        {
+            const ImVec2 a = holes[order[o]].a, b = holes[order[o]].b;
+            const float cx = clampX((a.x + b.x) * 0.5f - cardW * 0.5f);
+            const float cy = clampY((a.y + b.y) * 0.5f - cardH * 0.5f);
+            const ImVec2 cand[4] = { { cx, b.y + m }, { cx, a.y - m - cardH }, { b.x + m, cy }, { a.x - m - cardW, cy } };
+            for (const ImVec2& p : cand)
+            {
+                if (!onScreen(p)) continue;
+                if (!anyOnScreen) { anyOnScreen = true; firstOnScreen = p; }
+                if (clear(p)) { ca = p; found = true; break; }
+            }
+        }
+        if (!found)
+        {
+            const ImVec2 a = holes[holeCount - 1].a, b = holes[holeCount - 1].b;
+            ca = anyOnScreen ? firstOnScreen : ImVec2((a.x + b.x) * 0.5f - cardW * 0.5f, b.y + m);
+        }
     }
     ca.x = std::floor(std::clamp(ca.x, v0.x + 8.0f, std::max(v0.x + 8.0f, v1.x - 8.0f - cardW)));
     ca.y = std::floor(std::clamp(ca.y, v0.y + 8.0f, std::max(v0.y + 8.0f, v1.y - 8.0f - cardH)));
@@ -573,8 +893,7 @@ void DrawRun(const Host& host, const CtxAnchors& c)
     const float countW = ImGui::CalcTextSize(count).x;
     dl->AddText(ImVec2(cb.x - padX - countW, y + (titleH - ImGui::GetTextLineHeight()) * 0.5f), Accent(), count);
     y += titleH + 8.0f * s;
-    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(ca.x + padX, y),
-                ImGui::ColorConvertFloat4ToU32(ui::kColorTextDim), body, nullptr, innerW);
+    DrawText(dl, lines, ImVec2(ca.x + padX, y), innerW, s);
     y += bodyH;
     if (!hint.empty())
     {
@@ -610,14 +929,16 @@ void DrawRun(const Host& host, const CtxAnchors& c)
         ImGui::SetCursorScreenPos(ImVec2(bx, y));
     next = CardButton(nextLabel, true, s);
 
-    // Esc leaves; Enter and the arrows walk (not while someone types in a field).
+    // Esc leaves; Enter walks, and the arrows in the Library (not while someone types in a field).
+    // In a replay the arrows move the clock, and the first step invites trying them.
     const ImGuiIO& io = ImGui::GetIO();
     if (!io.WantTextInput)
     {
+        const bool arrows = s_run.tour == Tour::Library;
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) skip = true;
         if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) next = true;
-        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false) && st.kind != Kind::PressPlay) next = true;
-        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) && s_run.step > 0) back = true;
+        if (arrows && ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) next = true;
+        if (arrows && ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) && s_run.step > 0) back = true;
     }
     ImGui::End();
 
@@ -714,6 +1035,17 @@ void Start(Tour t, const void* window)
 
 void SetActions(Tour t, ActionFn fn) { s_actions[static_cast<int>(t)] = fn; }
 
+void WindowClosed(const void* window)
+{
+    if (!window) return;
+    if (s_actionOn && s_actionWindow == window) s_actionOn = nullptr;   // nothing left to undo it into
+    if (s_run.active && s_run.window == window)
+    {
+        RunLog::Line("tour: its window closed at step %d", s_run.step + 1);
+        s_run = Run{};   // offered again later, as for any window closed mid-tour
+    }
+}
+
 void TestSetMode(bool on) { s_test = on; }
 
 void TestShowCard(Tour t)
@@ -730,7 +1062,7 @@ void TestGoTo(Tour t, int step)
     s_run.step = std::clamp(step, 0, Def(t).count - 1);
     s_run.entered = false;
     s_run.missing = 0.0f;
-    s_run.rectValid = false;
+    s_run.holeCount = 0;
 }
 
 void TestStop()

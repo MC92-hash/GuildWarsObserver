@@ -487,6 +487,9 @@ void AnnotationManager::Update(const Terrain* terrain, XMMATRIX viewProj,
         active_tool = SELECT;
     m_prevToolbarVisible = toolbar_visible;
 
+    if (m_exampleWanted && m_example.empty())
+        LayExample(terrain, viewProj, vpW, vpH);
+
     if (!toolbar_visible)
         return;
 
@@ -866,6 +869,82 @@ void AnnotationManager::RenderDrawings(XMMATRIX viewProj, float vpW, float vpH,
 
     if (m_drawing)
         RenderOneDrawing(m_inProgress, viewProj, vpW, vpH, currentTimeSec, dl);
+
+    // The tour's example, each shape drawn in as a hand would (the arrow grows, the circle opens,
+    // the line runs on), never faded by the clock.
+    constexpr float kExampleStagger = 0.25f, kExampleDraw = 0.3f;
+    const float since = static_cast<float>(ImGui::GetTime() - m_exampleAt);
+    for (size_t i = 0; i < m_example.size(); ++i)
+    {
+        const float t = std::clamp((since - i * kExampleStagger) / kExampleDraw, 0.f, 1.f);
+        if (t <= 0.f) continue;
+        MapDrawing d = m_example[i];
+        d.timestamp_ms = static_cast<uint32_t>(std::max(0.f, currentTimeSec) * 1000.f);
+        auto lerp = [t](const XMFLOAT3& a, const XMFLOAT3& b) {
+            return XMFLOAT3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
+        };
+        if (d.type == DT_ARROW)
+            d.world_end = lerp(d.world_start, d.world_end);
+        else if (d.type == DT_CIRCLE)
+        {
+            const XMFLOAT3 c((d.world_start.x + d.world_end.x) * 0.5f, (d.world_start.y + d.world_end.y) * 0.5f,
+                             (d.world_start.z + d.world_end.z) * 0.5f);
+            d.world_start = lerp(c, d.world_start);
+            d.world_end = lerp(c, d.world_end);
+        }
+        else
+            d.points.resize(std::max<size_t>(2, static_cast<size_t>(d.points.size() * t)));
+        RenderOneDrawing(d, viewProj, vpW, vpH, currentTimeSec, dl);
+    }
+}
+
+void AnnotationManager::ShowExample(bool on)
+{
+    m_exampleWanted = on;
+    m_example.clear();
+}
+
+// Laid by screen fractions, so the three land in view whatever the camera, between the two party
+// windows: a circle round the middle of the picture, an arrow running into it from the lower left,
+// a curved route coming round from the lower right.
+void AnnotationManager::LayExample(const Terrain* terrain, XMMATRIX viewProj, float vpW, float vpH)
+{
+    auto at = [&](float fx, float fy, XMFLOAT3& out) {
+        return ScreenToWorld(fx * vpW, fy * vpH, vpW, vpH, viewProj, terrain, out);
+    };
+
+    MapDrawing circle{};
+    circle.type = DT_CIRCLE;
+    circle.color_abgr = SwatchToABGR(kSwatchColorsIM[1]);
+    if (at(0.45f, 0.50f, circle.world_start) && at(0.55f, 0.63f, circle.world_end))
+        m_example.push_back(circle);
+
+    MapDrawing arrow{};
+    arrow.type = DT_ARROW;
+    arrow.color_abgr = SwatchToABGR(kSwatchColorsIM[0]);
+    if (at(0.30f, 0.80f, arrow.world_start) && at(0.42f, 0.64f, arrow.world_end))
+        m_example.push_back(arrow);
+
+    MapDrawing route{};
+    route.type = DT_FREEHAND;
+    route.color_abgr = SwatchToABGR(kSwatchColorsIM[2]);
+    constexpr int kRoutePoints = 24;
+    for (int i = 0; i <= kRoutePoints; ++i)
+    {
+        // A quadratic curve from (0.70, 0.80) through a bend at (0.71, 0.52) to (0.58, 0.46).
+        const float u = static_cast<float>(i) / kRoutePoints, v = 1.f - u;
+        const float fx = v * v * 0.70f + 2.f * u * v * 0.71f + u * u * 0.58f;
+        const float fy = v * v * 0.80f + 2.f * u * v * 0.52f + u * u * 0.46f;
+        XMFLOAT3 p;
+        if (at(fx, fy, p)) route.points.push_back(p);
+    }
+    if (route.points.size() >= 2)
+        m_example.push_back(route);
+
+    // Nothing under the screen (the camera looks at the sky): no example, and no retry every frame.
+    if (m_example.empty())
+        m_exampleWanted = false;
+    m_exampleAt = ImGui::GetTime();
 }
 
 // ════════════════════════════════════════════════════════════════════════

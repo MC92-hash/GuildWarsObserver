@@ -307,6 +307,16 @@ private:
     std::filesystem::path m_tourShotPath;
     void ProcessTourShot();
     void SaveTourShot();
+    // The replay tour's steps that put something on screen (ReplayWindow_Tour.cpp): done as the step
+    // opens, undone as it closes, so the window is left as the viewer had it.
+    void RegisterTourActions();
+    bool TourAction(const char* action, bool start);
+    static const char* TourKeyName(const char* id);
+    struct TourSwitch { bool* flag = nullptr; bool was = false; };
+    TourSwitch m_tourSwitches[2];       // a panel a step switched on; the party window under its meter
+    int m_tourCharacterUid = 0;         // the character panel the step points at (0: none)
+    bool m_tourCharacterOpened = false; // ...opened by the step, so closed with it
+    bool m_tourDrawBarWas = false;
     void ProcessClipSelfTest();
     void SaveClipSelfTestShot();
     bool IsClipEditorOpen() const { return m_clip.phase != ClipExportState::Phase::Closed; }

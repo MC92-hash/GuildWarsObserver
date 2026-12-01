@@ -700,6 +700,7 @@ void ReplayWindow::DrawEventTimeline()
         return;
     }
     ImGui::PopStyleVar();
+    tour::AnchorRect("replay.panel.event_timeline", panelPos, ImVec2(panelPos.x + vpW, panelPos.y + panelH));
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 O = ImGui::GetWindowPos();

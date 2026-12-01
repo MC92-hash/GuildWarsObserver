@@ -347,6 +347,8 @@ void ReplayWindow::DrawTimelineController()
     {
         float starX = x0 + 66.f + 10.f * sf;
         float starY = cy + (BTN_H - ImGui::GetTextLineHeight()) * 0.5f;
+        if (tour::Wanted())   // the room the stars are given (leftEnd below)
+            tour::AnchorRect("replay.bar.##Stars", ImVec2(starX, cy), ImVec2(starX + 100.f * sf, cy + BTN_H));
         ImGui::SetCursorScreenPos(ImVec2(starX, starY));
         int cur = MatchRatings::Get().GetRating(m_matchMeta.folder_name);
         int res = DrawStarRating("##barRating", cur);

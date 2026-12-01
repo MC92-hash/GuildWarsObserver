@@ -905,6 +905,7 @@ ReplayWindow* ReplayWindow::Create(HINSTANCE hInstance, const MatchMeta& match,
 
 ReplayWindow::~ReplayWindow()
 {
+    tour::WindowClosed(this);   // a tour step's panel or drawings are not undone into a dead window
     ReleasePlayerVisuals();
     ReleaseAgentEffects();
     ReleaseFootprints();
@@ -8285,14 +8286,14 @@ void ReplayWindow::DrawImGuiOverlay()
     // The discovery tour over all of it (ui/DiscoveryTour.h); never in a live (Trials) window.
     {
         ProcessTourShot();
+        RegisterTourActions();
         tour::Host host;
         host.tour = tour::Tour::Replay;
         host.window = this;
         host.onScreen = !m_liveMode && m_loadingPhase == LoadingPhase::Ready && !m_clipSelfTestShotPending;
-        host.isPlaying = m_replayCtx.isPlaying;
         host.searchOpen = m_searchOpen;
         host.spoilersHidden = SpoilersHidden();
-        host.playKey = ImGui::GetKeyName(static_cast<ImGuiKey>(ReplayHotkeys::Get().playPause));
+        host.keyName = &TourKeyName;
         host.titleFont = m_latoBold;
         tour::Frame(host);
     }

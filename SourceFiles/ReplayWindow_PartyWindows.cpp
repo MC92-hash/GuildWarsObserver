@@ -658,11 +658,15 @@ void ReplayWindow::DrawPartyWindows()
                 ImGuiContext* ctx = ImGui::GetCurrentContext();
                 bool windowHovered = (ctx && ctx->HoveredWindow == ImGui::GetCurrentWindow());
 
-                // `paint(tl, br, tint)` draws the icon multiplied by `tint`.
-                auto DrawToggle = [&](auto&& paint, float ix, bool& toggleRef, const char* tooltip)
+                // `paint(tl, br, tint)` draws the icon multiplied by `tint`. The discovery tour knows
+                // each button as "replay.<panel key>.<tourName>".
+                auto DrawToggle = [&](auto&& paint, float ix, bool& toggleRef, const char* tooltip,
+                                      const char* tourName)
                 {
                     ImVec2 tl(ix, iconY);
                     ImVec2 br(ix + iconSz, iconY + iconSz);
+                    if (tour::Wanted())
+                        tour::AnchorRect((std::string("replay.") + layoutKey + "." + tourName).c_str(), tl, br);
 
                     bool hovered = windowHovered
                         && io.MousePos.x >= tl.x && io.MousePos.x < br.x
@@ -698,12 +702,13 @@ void ReplayWindow::DrawPartyWindows()
                         }
                     }
                 };
-                auto DrawToggleIcon = [&](ImTextureID tex, float ix, bool& toggleRef, const char* tooltip)
+                auto DrawToggleIcon = [&](ImTextureID tex, float ix, bool& toggleRef, const char* tooltip,
+                                          const char* tourName)
                 {
                     if (!tex) return;
                     DrawToggle([&](ImVec2 a, ImVec2 b, ImU32 tint) {
                         dl->AddImage(tex, a, b, ImVec2(0, 0), ImVec2(1, 1), tint);
-                    }, ix, toggleRef, tooltip);
+                    }, ix, toggleRef, tooltip, tourName);
                 };
                 // The effects toggle: gold sparkles, a big four-point star and two small ones, each
                 // star two thin diamonds crossed.
@@ -728,11 +733,11 @@ void ReplayWindow::DrawPartyWindows()
                     star(0.80f, 0.82f, 0.13f, mul(0xFF, 0xEB, 0x96));
                 };
 
-                DrawToggleIcon(swordTex, swordX, m_showDamageMeter, "Toggle Damage Meter");
-                DrawToggleIcon(heartTex, heartX, m_showHealMeter, "Toggle Heal Meter");
+                DrawToggleIcon(swordTex, swordX, m_showDamageMeter, "Toggle Damage Meter", "damage");
+                DrawToggleIcon(heartTex, heartX, m_showHealMeter, "Toggle Heal Meter", "heal");
                 DrawToggleIcon(LoadSkillDescIcon(dev, "energy.png"), energyX,
-                               m_showPartyEnergy, "Toggle Energy Bars");
-                DrawToggle(PaintSparkles, effectsX, m_showPartyEffects, "Toggle Effects and Morale");
+                               m_showPartyEnergy, "Toggle Energy Bars", "energy");
+                DrawToggle(PaintSparkles, effectsX, m_showPartyEffects, "Toggle Effects and Morale", "effects");
 
                 dl->PopClipRect();
             }
