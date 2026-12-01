@@ -111,8 +111,11 @@ struct PSOutput
 // - These bases are *not* 1:1 with the raw tag-6 floats without additional runtime logic.
 // - MapWater_render: bump-env matrix scale uses 0.04
 // "moving" preset bases (matches selected_dump_20260216_002220 sequence for a moving-water map)
-static const float GW_WATER_MOVING_PRIMARY_ANIM_SPEED = 0.03;
-static const float GW_WATER_MOVING_SECONDARY_ANIM_SPEED = 0.06;
+// Scroll speeds from Gw.exe (2026-12-01): the client integrates each layer's offset per frame in UV units,
+// pattern += dt * 0.01 * primarySpeed * flow (0x708D33), bump -= dt * 0.02 * secondarySpeed * flow (0x709077).
+// The February captures gave 0.03 / 0.06, three times too fast on every map.
+static const float GW_WATER_MOVING_PRIMARY_ANIM_SPEED = 0.01;
+static const float GW_WATER_MOVING_SECONDARY_ANIM_SPEED = 0.02;
 static const float GW_WATER_MOVING_PRIMARY_TEX_SCALE = 0.000112;
 static const float GW_WATER_MOVING_SECONDARY_TEX_SCALE = 0.00055;
 
