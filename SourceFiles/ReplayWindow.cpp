@@ -3940,6 +3940,22 @@ void ReplayWindow::StepPlaceProps()
                                              /*mirrorBones*/ { 1 },
                                              /*staticSubmeshes*/ { 1, 2, 3 });
                     }
+                    else if (fileHash == 0x1EAFB)
+                    {
+                        // The iron arched gates (3 instances, the Weeping Stone event-gate model):
+                        // no door event drives them, so they open on the timeline like the Weeping
+                        // Stone auto-open doors (type 29, see DoorStatesAt). Same rig as there:
+                        // drive bone 0, mirror onto bone 1, bone 2 (arch) and the frame static.
+                        SetupDoorHingeMirror(
+                            i, *modelFilePtr, fileHash, propMeshes,
+                            perObjectCBs, meshIds, perMeshTexIds, pst, 29,
+                            /*staticBones*/ { 2 },
+                            /*driverBone*/ 0,
+                            /*mirrorBones*/ { 1 },
+                            /*staticSubmeshes*/ { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 },
+                            /*driverRemapBones*/ {},
+                            /*hiddenSubmeshes*/ {});
+                    }
                 }
 
                 // Isle of Solitude doors (open once, all at the same frame)
