@@ -4187,6 +4187,9 @@ void ReplayWindow::DoorStatesAt(float curTime, bool* open) const
     // 0-based (0 = start of replay, in seconds), so open them 5 s after the replay begins.
     if (m_replayCtx.datMapId == 0x2661F)
         open[17] = (curTime >= 5.0f);
+    // Isle of the Dead iron arched gates (0x1EAFB): no door event either; same moment.
+    if (m_replayCtx.datMapId == 0x1F29B)
+        open[29] = (curTime >= 5.0f);
 }
 
 void ReplayWindow::UpdateDoorAnimations()
