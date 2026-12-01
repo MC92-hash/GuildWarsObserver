@@ -1980,9 +1980,10 @@ private:
     void ReleaseAgentEffects();   // match teardown
     std::shared_ptr<AgentEffects::Player> m_agentEffects;
     // Map props the effect player draws in place of the static prop path (a model whose look is
-    // its clip, colour ramps and particles). Prop placement asks, hides the static meshes of a
-    // prop it takes, and hands over the prop's world matrix. Defined in the private module.
-    bool AgentEffectsTakesMapProp(uint32_t fileHash) const;
+    // its clip, colour ramps and particles). Prop placement asks, hides the static meshes the
+    // effect player draws (bit s of `effectSubmeshes` = submesh s; the rest stay on the static
+    // path) and hands over the prop's world matrix. Defined in the private module.
+    bool AgentEffectsTakesMapProp(uint32_t fileHash, uint32_t& effectSubmeshes) const;
     struct MapPropEffect {
         uint32_t file = 0;
         DirectX::XMFLOAT4X4 world{};

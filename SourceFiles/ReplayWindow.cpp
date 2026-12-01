@@ -3046,11 +3046,13 @@ void ReplayWindow::StepPlaceProps()
                 uint32_t segHash = 0;
                 size_t   segFallback = SIZE_MAX;
 
-                // A prop the effect player draws: its static meshes stay hidden, the effect stands in its place.
-                if (!perObjectCBs.empty() && AgentEffectsTakesMapProp(fileHash))
+                // A prop the effect player draws: the static meshes it takes stay hidden, the effect stands in their place.
+                uint32_t effectSubmeshes = 0;
+                if (!perObjectCBs.empty() && AgentEffectsTakesMapProp(fileHash, effectSubmeshes))
                 {
-                    for (const auto meshId : meshIds)
-                        map_renderer->GetMeshManager()->SetMeshShouldRender(meshId, false);
+                    for (size_t s = 0; s < meshIds.size() && s < 32; s++)
+                        if ((effectSubmeshes >> s) & 1u)
+                            map_renderer->GetMeshManager()->SetMeshShouldRender(meshIds[s], false);
                     m_mapPropEffects.push_back({fileHash, perObjectCBs[0].world});
                 }
 
