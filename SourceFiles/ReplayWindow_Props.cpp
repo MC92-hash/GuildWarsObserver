@@ -4370,24 +4370,56 @@ void ReplayWindow::BuildShoreWaves()
 
     Terrain* terrain = m_terrain.get();
     constexpr float kOffset = 220.0f;
-    // The point out in the water: perpendicular to the shore direction, on whichever side the
-    // ground is lower.
-    const auto waterSide = [terrain](const Vertex2& from, const Vertex2& at, XMFLOAT2 dir, const Vertex2& sample_b,
-                                     float height) {
-        const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-        if (len > 0.f) { dir.x /= len; dir.y /= len; }
-        const XMFLOAT2 off{dir.y * kOffset, -dir.x * kOffset};
-        const float h0 = terrain->get_height_at(from.x - off.x, from.y - off.y);
-        const float h1 = terrain->get_height_at(sample_b.x + off.x, sample_b.y + off.y);
-        return h0 < h1 ? GWVertex({at.x - off.x, height, at.y - off.y}, {0.f, 1.f, 0.f}, {0.f, 1.f})
-                       : GWVertex({at.x + off.x, height, at.y + off.y}, {0.f, 1.f, 0.f}, {0.f, 1.f});
+    const auto unit = [](float x, float y) {
+        const float len = std::sqrt(x * x + y * y);
+        return len > 1e-4f ? XMFLOAT2{x / len, y / len} : XMFLOAT2{0.f, 0.f};
     };
-    const auto twoPoints = [&](const Vertex2& p1, const Vertex2& p2, float h) {
-        return waterSide(p1, p1, {p2.x - p1.x, p2.y - p1.y}, p2, h);
-    };
-    const auto threePoints = [&](const Vertex2& p1, const Vertex2& p2, const Vertex2& p3, float h) {
-        const XMFLOAT2 d{((p2.x - p1.x) + (p3.x - p2.x)) * 0.5f, ((p2.y - p1.y) + (p3.y - p2.y)) * 0.5f};
-        return waterSide(p1, p2, d, p2, h);
+    // Each point's offset direction, perpendicular to the shore, and ONE water side for the whole
+    // strip. GWMB chose the side point by point and averaged raw segment vectors: a point whose
+    // side flipped, or a hairpin whose average was near zero, threw a long spike across the land.
+    const auto outDirections = [&](const std::vector<Vertex2>& v) {
+        const size_t n = v.size();
+        std::vector<XMFLOAT2> dir(n);
+        for (size_t j = 0; j < n; j++)
+        {
+            const XMFLOAT2 in = j > 0 ? unit(v[j].x - v[j - 1].x, v[j].y - v[j - 1].y) : XMFLOAT2{0.f, 0.f};
+            const XMFLOAT2 out = j + 1 < n ? unit(v[j + 1].x - v[j].x, v[j + 1].y - v[j].y) : XMFLOAT2{0.f, 0.f};
+            XMFLOAT2 t = unit(in.x + out.x, in.y + out.y);
+            if (t.x == 0.f && t.y == 0.f)   // a hairpin (or a repeated point): keep the incoming direction
+                t = (in.x != 0.f || in.y != 0.f) ? in : out;
+            dir[j] = {t.y, -t.x};
+        }
+        float vote = 0.f;
+        for (size_t j = 0; j < n; j++)
+        {
+            const float plus = terrain->get_height_at(v[j].x + dir[j].x * kOffset, v[j].y + dir[j].y * kOffset);
+            const float minus = terrain->get_height_at(v[j].x - dir[j].x * kOffset, v[j].y - dir[j].y * kOffset);
+            vote += plus < minus ? 1.f : (plus > minus ? -1.f : 0.f);
+        }
+        const float side = vote < 0.f ? -kOffset : kOffset;
+        for (auto& d : dir) { d.x *= side; d.y *= side; }
+        // Inside a sharp corner the outer edge runs backwards and the strip folds over itself; the
+        // fold draws twice and showed as a bright needle. Merge each crossing pair of outer points.
+        for (int pass = 0; pass < 8; pass++)
+        {
+            bool folded = false;
+            for (size_t j = 0; j + 1 < n; j++)
+            {
+                const float ox = (v[j + 1].x + dir[j + 1].x) - (v[j].x + dir[j].x);
+                const float oy = (v[j + 1].y + dir[j + 1].y) - (v[j].y + dir[j].y);
+                const float sx = v[j + 1].x - v[j].x, sy = v[j + 1].y - v[j].y;
+                if (ox * sx + oy * sy >= 0.f)
+                    continue;
+                const float mx = (v[j].x + dir[j].x + v[j + 1].x + dir[j + 1].x) * 0.5f;
+                const float my = (v[j].y + dir[j].y + v[j + 1].y + dir[j + 1].y) * 0.5f;
+                dir[j] = {mx - v[j].x, my - v[j].y};
+                dir[j + 1] = {mx - v[j + 1].x, my - v[j + 1].y};
+                folded = true;
+            }
+            if (!folded)
+                break;
+        }
+        return dir;
     };
 
     constexpr float kU = 0.00228122458f;
@@ -4406,8 +4438,11 @@ void ReplayWindow::BuildShoreWaves()
         std::vector<GWVertex> verts;
         std::vector<uint32_t> idx;
 
-        GWVertex first = twoPoints(v[0], v[1], h);
-        first.tex_coord0 = {0, 1};
+        const std::vector<XMFLOAT2> off = outDirections(v);
+        const auto outPoint = [&](size_t j, float u) {
+            return GWVertex({v[j].x + off[j].x, h, v[j].y + off[j].y}, {0.f, 1.f, 0.f}, {u, 1.f});
+        };
+        GWVertex first = outPoint(0, 0.f);
         verts.push_back(GWVertex({v[0].x, h, v[0].y}, {0, 1, 0}, {0, 0}));
         verts.push_back(first);
         float len = LengthXMFLOAT2({v[0].x - v[1].x, v[0].y - v[1].y});
@@ -4417,8 +4452,7 @@ void ReplayWindow::BuildShoreWaves()
         {
             const float u = kU * len;
             len += LengthXMFLOAT2({v[j].x - v[j + 1].x, v[j].y - v[j + 1].y});
-            GWVertex out = threePoints(v[j - 1], v[j], v[j + 1], h);
-            out.tex_coord0 = {u, 1};
+            GWVertex out = outPoint(j, u);
             verts.push_back(GWVertex({v[j].x, h, v[j].y}, {0, 1, 0}, {u, 0}));
             verts.push_back(out);
             const uint32_t k = static_cast<uint32_t>(verts.size()) - 2;
@@ -4426,8 +4460,7 @@ void ReplayWindow::BuildShoreWaves()
         }
 
         const float u = kU * len;
-        GWVertex last = twoPoints(v.back(), v[v.size() - 2], h);
-        last.tex_coord0 = {u, 1};
+        GWVertex last = outPoint(v.size() - 1, u);
         verts.push_back(GWVertex({v.back().x, h, v.back().y}, {0, 1, 0}, {u, 0}));
         verts.push_back(last);
         const uint32_t k = static_cast<uint32_t>(verts.size()) - 1;
