@@ -790,7 +790,9 @@ void ReplayWindow::SetupDoorHingeMirror(
     bool lockRoot,
     uint32_t closeSegHash,
     const std::vector<uint32_t>& ctrlLockedBones,
-    int mirrorHingeBone)
+    int mirrorHingeBone,
+    const std::vector<size_t>& mirrorSubmeshes,
+    bool ungroupedAsGroupZero)
 {
     if (!m_datManager || !m_hashIndex || !m_mapRenderer || !m_deviceResources)
         return;
@@ -906,7 +908,7 @@ void ReplayWindow::SetupDoorHingeMirror(
                 geomModel.extra_data, geomModel.u0, geomModel.u1);
             vertexBoneGroups.reserve(geomModel.vertices.size());
             for (const auto& mv : geomModel.vertices)
-                vertexBoneGroups.push_back(mv.group);
+                vertexBoneGroups.push_back(!mv.has_group && ungroupedAsGroupZero ? 0u : mv.group);
         }
 
         auto skinnedVerts = AnimationPanelState::CreateSkinnedVertices(
@@ -914,10 +916,18 @@ void ReplayWindow::SetupDoorHingeMirror(
             clip->hierarchyMode, j);
 
         const bool wholeSubmeshStatic = isStaticSubmesh(j);
+        // A submesh that rides the mirrored leaf whatever bone it is rigged to (Corrupted Isle's
+        // barbed wire swings with the right leaf, as in the reference viewer).
+        const bool wholeSubmeshMirror =
+            std::find(mirrorSubmeshes.begin(), mirrorSubmeshes.end(), j) != mirrorSubmeshes.end();
         for (auto& sv : skinnedVerts)
         {
             uint32_t b = sv.boneIndices[0];
-            if (wholeSubmeshStatic || isStaticBone(b))
+            if (wholeSubmeshMirror)
+            {
+                sv.SetSingleBone(mirrorSlot);
+            }
+            else if (wholeSubmeshStatic || isStaticBone(b))
             {
                 sv.SetSingleBone(staticSlot);
             }
