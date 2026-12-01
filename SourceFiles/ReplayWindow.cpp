@@ -3084,6 +3084,14 @@ void ReplayWindow::StepPlaceProps()
                     segHash = 0x00000000;
                     segFallback = 0;
                 }
+                else if (m_replayCtx.datMapId == 0x28736 &&
+                         (fileHash == 0x25A21 || fileHash == 0x25AA4 || fileHash == 0x25CB7 || fileHash == 0x28664))
+                {
+                    // Imperial Isle: the trees (0x25A21 / 0x25AA4 / 0x25CB7, a 10 s clip) and the
+                    // planters (0x28664, 16.7 s) sway in the wind, looped for the whole replay.
+                    segHash = 0x00000000;
+                    segFallback = 0;
+                }
 
                 if (segFallback != SIZE_MAX)
                 {
