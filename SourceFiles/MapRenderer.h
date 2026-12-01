@@ -1832,6 +1832,9 @@ private:
 
         if (m_shore_mesh_ids.size() > 0 && m_should_render_shore_waves) {
             m_deviceContext->OMSetRenderTargets(1, &render_target_view, depth_stencil_view);
+            // Blended strips that overlap (neighbours, and a strip folding over itself inside a bend):
+            // writing depth, coplanar triangles fight. Depth test only.
+            m_stencil_state_manager->SetDepthStencilState(DepthStencilStateType::EnabledNoWrite);
             for (auto& mesh_id : m_shore_mesh_ids) {
                 const auto it = should_render_shore_mesh_id.find(mesh_id);
                 if (it != should_render_shore_mesh_id.end() && it->second) {
@@ -1839,6 +1842,7 @@ private:
                         m_stencil_state_manager.get(), m_user_camera->GetPosition3f(), m_lod_quality, mesh_id);
                 }
             }
+            m_stencil_state_manager->SetDepthStencilState(DepthStencilStateType::Enabled);
         }
     }
 

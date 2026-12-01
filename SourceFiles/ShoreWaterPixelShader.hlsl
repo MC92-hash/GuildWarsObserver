@@ -226,7 +226,7 @@ float4 main(PixelInputType input) : SV_TARGET
     if (waveDerivative0 >= 0)
     {
         sample0.a *= 1 - uv0.y - wave0 * 5;
-        sample0.rbg *= 1.5;
+        sample0.rbg *= 1.0 + 0.5 * saturate(waveDerivative0 * 8.0);   // eased in: a hard 1.5x step flashed as the layer turned
     }
     else
     {
@@ -236,7 +236,7 @@ float4 main(PixelInputType input) : SV_TARGET
     if (waveDerivative1 >= 0)
     {
         sample1.a *= 1 - uv1.y - wave1 * 5;
-        sample1.rbg *= 1.5;
+        sample1.rbg *= 1.0 + 0.5 * saturate(waveDerivative1 * 8.0);   // eased in: a hard 1.5x step flashed as the layer turned
     }
     else
     {
@@ -246,7 +246,7 @@ float4 main(PixelInputType input) : SV_TARGET
     if (waveDerivative2 >= 0)
     {
         sample2.a *= 1 - uv2.y - wave2 * 5;
-        sample2.rbg *= 1.5;
+        sample2.rbg *= 1.0 + 0.5 * saturate(waveDerivative2 * 8.0);   // eased in: a hard 1.5x step flashed as the layer turned
     }
     else
     {
@@ -256,7 +256,7 @@ float4 main(PixelInputType input) : SV_TARGET
     if (waveDerivative3 >= 0)
     {
         sample3.a *= 1 - uv3.y - wave3 * 5;
-        sample3.rbg *= 1.5;
+        sample3.rbg *= 1.0 + 0.5 * saturate(waveDerivative3 * 8.0);   // eased in: a hard 1.5x step flashed as the layer turned
     }
     else
     {
@@ -283,7 +283,11 @@ float4 main(PixelInputType input) : SV_TARGET
         sample3.a = 0;
     }
     
-    final_color *= (sample0 * sample0.a + sample1 * sample1.a + sample2 * sample2.a + sample3 * sample3.a) / (sample0.a + sample1.a + sample2.a + sample3.a);
+    // No layer visible here: 0 / 0 made NaN pixels that flickered over the water.
+    const float total_alpha = sample0.a + sample1.a + sample2.a + sample3.a;
+    if (total_alpha <= 1e-4)
+        discard;
+    final_color *= (sample0 * sample0.a + sample1 * sample1.a + sample2 * sample2.a + sample3 * sample3.a) / total_alpha;
     final_color.a = clamp(final_color.a, 0, shore_max_alpha) * 0.5;
     
     // Fog effect
