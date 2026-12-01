@@ -51,12 +51,10 @@ inline constexpr MapAmbientProp kMapAmbientProps[] = {
     {0x1F232u, 33333u, 1000000u},   // Burning Isle: gadget on
     {0x22123u, 0u, 6666667u},   // Burning Isle: ambient D2AA1677
     {0x22127u, 0u, 6666667u},   // Burning Isle: ambient D2AA1677
-    {0x2E72u, 13333u, 6000000u},   // Frozen Isle: gadget on
+    // Frozen Isle's gate locks (0x2E72) and their chains (0x1795A, 0x1F24E) stay static: their "gadget on" loop swung the locks (owner, 2026-12-01).
     {0x4883u, 0u, 1666666u},   // Frozen Isle: ambient D2AA1677
     {0x163FBu, 16666u, 116666u},   // Frozen Isle: gadget on
-    {0x1795Au, 50000u, 6000000u},   // Frozen Isle: gadget on
     {0x1E980u, 33333u, 1000000u},   // Frozen Isle: gadget on
-    {0x1F24Eu, 50000u, 6000000u},   // Frozen Isle: gadget on
     {0x1C33Bu, 33333u, 1000000u},   // Nomad's Isle: gadget on
     {0x1E6FEu, 33333u, 1000000u},   // Nomad's Isle: gadget on
     {0x2A89u, 0u, 1000000u},   // Druid's Isle: clip keys
