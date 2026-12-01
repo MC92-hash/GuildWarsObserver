@@ -73,7 +73,7 @@ inline constexpr MapAmbientProp kMapAmbientProps[] = {
     {0x14294u, 0u, 1000000u},   // Isle of Jade: clip keys
     {0x285F5u, 33333u, 1000000u},   // Isle of Jade: gadget on
     {0x285F8u, 33333u, 1000000u},   // Isle of Jade: gadget on
-    {0x32F1Au, 0u, 2666666u},   // Uncharted Isle: ambient D2AA1677
+    // 0x32F1A (Uncharted Isle's beacon tower) stays static: its loop swung the whole tower; the effect player draws the flame (owner, 2026-12-01).
     {0x32F33u, 33333u, 1000000u},   // Uncharted Isle: gadget on
     {0x32F95u, 0u, 333333u},   // Uncharted Isle: ambient D2AA1677
     {0x32FA0u, 0u, 3333333u},   // Uncharted Isle: ambient D2AA1677
