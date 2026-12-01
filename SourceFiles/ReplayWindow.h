@@ -433,7 +433,9 @@ private:
                            uint32_t segmentHash,
                            size_t segmentFallbackIndex,
                            uint32_t animFileHash = 0,
-                           const std::unordered_map<size_t, uint32_t>& submeshBoneOverride = {});
+                           const std::unordered_map<size_t, uint32_t>& submeshBoneOverride = {},
+                           uint32_t loopStartUnits = 0, uint32_t loopEndUnits = 0,
+                           const std::vector<int32_t>* boneParents = nullptr);
 
     // Uncharted Isle double-gate setup. Locks the pillar/frame submesh (staticSubmesh)
     // static, animates the open segment (hash 0x303419C9), and drives the second leaf
@@ -1969,6 +1971,9 @@ private:
     // effect player draws (bit s of `effectSubmeshes` = submesh s; the rest stay on the static
     // path) and hands over the prop's world matrix. Defined in the private module.
     bool AgentEffectsTakesMapProp(uint32_t fileHash, uint32_t& effectSubmeshes) const;
+    // The model's bone hierarchy as the client builds it (a model whose FA1 the clip parser reads
+    // otherwise: Burning Isle's cable cars, whose cable hung off the moving cabin). False when unknown.
+    bool AgentEffectsClientBoneParents(uint32_t fileHash, std::vector<int32_t>& parents) const;
     struct MapPropEffect {
         uint32_t file = 0;
         DirectX::XMFLOAT4X4 world{};

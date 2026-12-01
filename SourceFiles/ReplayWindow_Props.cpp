@@ -55,7 +55,10 @@ void ReplayWindow::SetupAnimatedProp(
     uint32_t segmentHash,
     size_t segmentFallbackIndex,
     uint32_t animFileHash,
-    const std::unordered_map<size_t, uint32_t>& submeshBoneOverride)
+    const std::unordered_map<size_t, uint32_t>& submeshBoneOverride,
+    uint32_t loopStartUnits,
+    uint32_t loopEndUnits,
+    const std::vector<int32_t>* boneParents)
 {
     if (!m_datManager || !m_hashIndex || !m_mapRenderer)
         return;
@@ -120,6 +123,9 @@ void ReplayWindow::SetupAnimatedProp(
         return;
 
     auto clip = std::make_shared<GW::Animation::AnimationClip>(std::move(*clipOpt));
+    // The client's own bone hierarchy, when the caller has it (the clip parser may chain roots).
+    if (boneParents && boneParents->size() == clip->boneTracks.size())
+        clip->boneParents = *boneParents;
     clip->BuildAnimationGroups();
 
     // An ambient loop (segment hash 0, first segment) on a clip with no segment table at all
@@ -151,6 +157,15 @@ void ReplayWindow::SetupAnimatedProp(
         targetSegment = segmentFallbackIndex;
     if (targetSegment >= segments.size())
         targetSegment = 0;
+    // An explicit loop range (MapAmbientProps.h): a segment of its own, whatever the file names.
+    if (loopEndUnits > loopStartUnits)
+    {
+        GW::Animation::AnimationSegmentEntry range;
+        range.startTime = loopStartUnits;
+        range.endTime = loopEndUnits;
+        clip->animationSegments.push_back(range);
+        targetSegment = clip->animationSegments.size() - 1;
+    }
 
     auto controller = std::make_shared<GW::Animation::AnimationController>();
     controller->Initialize(clip);
