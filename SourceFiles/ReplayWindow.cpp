@@ -6016,6 +6016,22 @@ void ReplayWindow::Tick()
         }
         SplitRecycledAgents(m_replayCtx.agents, m_replayCtx.stocData.lifecycle, &flagAgentSkipIds);
 
+        // [GIFT] Parting Gift (December): find the Gifts of Battle now, while the lifecycle still names
+        // each item's original agent, and register when each one existed, so that from here on no
+        // classification takes a gift for the map's own bundle or for a team flag.
+        m_giftTimelines.clear();
+        if (MatchFlux() == AttributeModel::Flux::PartingGift)
+        {
+            FlagTimelineBuilder::GiftInput gi;
+            gi.agents     = &m_replayCtx.agents;
+            gi.lifecycle  = &m_replayCtx.stocData.lifecycle;
+            gi.flagEvents = &m_replayCtx.stocData.flagEvents;
+            gi.equipment  = &m_replayCtx.stocData.equipment;
+            m_giftTimelines = FlagTimelineBuilder::BuildGifts(gi);
+            m_flagItems.SetGifts(FlagTimelineBuilder::GiftWindows(m_giftTimelines));
+            RunLog::Line("gifts: %zu Gift of Battle(s) in this Parting Gift match", m_giftTimelines.size());
+        }
+
         // Build incarnation reverse map before classification so we can remap events
         m_incarnationMap.clear();
         for (auto& [id, ard] : m_replayCtx.agents)
@@ -11193,6 +11209,7 @@ std::string GetSkillDisplayName(int skillId)
     static const std::unordered_map<int, const char*> s_overrides = {
         {3205, "Entourage"},
         {1304, "Spiked Coral"},   // Isle of Jade hazard
+        {kGiftOfBattleSkillId, "Gift of Battle"},   // Parting Gift flux bundle
     };
     auto ov = s_overrides.find(skillId);
     if (ov != s_overrides.end()) return ov->second;

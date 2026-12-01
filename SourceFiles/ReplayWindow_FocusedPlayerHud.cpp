@@ -1416,7 +1416,14 @@ void ReplayWindow::DrawEffectIconTooltip(const EffectTimeline::Effect& e, int ag
     const float t = m_debugTimeline;
     if (si && !e.label) DrawGameSkillTooltip(e.skillId, e.caster ? e.caster : agentId, nullptr, e.start);
     ImGui::BeginTooltip();
-    if (e.label) {
+    if (e.skillId == kGiftOfBattleSkillId) {
+        // [GIFT] No row in the skill database: the client's tooltip, as the flux slot draws its own.
+        ImGui::PushTextWrapPos(340.f);
+        ImGui::TextColored(ImVec4(1.f, 238.f / 255.f, 187.f / 255.f, 1.f), "Gift of Battle");
+        ImGui::TextUnformatted(kGiftOfBattleDescription);
+        ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.f), "PvP flux (Parting Gift)");
+        ImGui::PopTextWrapPos();
+    } else if (e.label) {
         ImGui::TextUnformatted(e.label);
     } else if (!si) {
         const char* cond = ConditionName(e.skillId);

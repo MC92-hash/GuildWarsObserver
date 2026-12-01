@@ -19,6 +19,7 @@
 #include "Parsers/BB9AnimationParser.h"
 #include "Parsers/FileReferenceParser.h"
 #include "ReplayWindow_Internal.h"
+#include "EquipmentIcons.h"
 #include "../ThirdParty/nanosvg/nanosvg.h"
 #include "../ThirdParty/nanosvg/nanosvgrast.h"
 #include <d3dcompiler.h>
@@ -232,6 +233,12 @@ void ReplayWindow::BuildBundleCarryTimeline()
                     bci.itemAgentId = bestItemAgent;
                 }
 
+                // [GIFT] The item in the hands, when it is a Gift of Battle (only ever true
+                // in a Parting Gift match).
+                if (classified == BundleType::Unknown &&
+                    m_flagItems.IsGiftAt(cur.weapon_item_id, cur.time))
+                    classified = BundleType::GiftOfBattle;
+
                 // Last resort: no packet and no lifecycle match. Most maps only have
                 // flags, so that is the safest assumption.
                 if (classified == BundleType::Unknown)
@@ -309,6 +316,30 @@ void ReplayWindow::BuildBundleCarryTimeline()
         }
     }
 
+    // [GIFT] Gifts of Battle likewise come from their own timelines. A gift is used, not put down, so
+    // nothing in the weapon field ends its carry at the right moment; the timeline ends it at the use.
+    if (!m_flagTimeline.gifts.empty())
+    {
+        for (auto& [pid, intervals] : m_bundleCarry)
+            std::erase_if(intervals, [](const BundleCarryInterval& b) { return b.type == BundleType::GiftOfBattle; });
+
+        for (const auto& gift : m_flagTimeline.gifts)
+        {
+            for (size_t i = 0; i < gift.events.size(); i++)
+            {
+                const auto& ev = gift.events[i];
+                if (ev.newLocation != BundleLocation::Carried || ev.carrierAgentId < 0) continue;
+
+                BundleCarryInterval bci;
+                bci.type      = BundleType::GiftOfBattle;
+                bci.startTime = ev.time;
+                bci.endTime   = (i + 1 < gift.events.size()) ? gift.events[i + 1].time : replayEnd;
+                if (i > 0) bci.itemAgentId = gift.events[i - 1].worldAgentId;
+                m_bundleCarry[ev.carrierAgentId].push_back(bci);
+            }
+        }
+    }
+
     for (auto& [pid, intervals] : m_bundleCarry)
     {
         std::sort(intervals.begin(), intervals.end(),
@@ -331,7 +362,8 @@ void ReplayWindow::BuildBundleCarryTimeline()
             // drop themselves, so second-guessing them here would only cut a
             // carry short.
             bool fromTimeline = (bci.type == BundleType::VineSeed ||
-                                 bci.type == BundleType::RepairKit);
+                                 bci.type == BundleType::RepairKit ||
+                                 bci.type == BundleType::GiftOfBattle);
             if (!fromTimeline && ait != m_replayCtx.agents.end())
             {
                 for (auto& s : ait->second.snapshots)
@@ -547,12 +579,20 @@ ImTextureID ReplayWindow::CarriedBundleIcon(ID3D11Device* device, int agentId) c
 
     switch (GetPlayerBundleType(agentId, m_debugTimeline))
     {
-    case BundleType::VineSeed:  return LoadNPCIcon(device, "Vine Seed.png");
-    case BundleType::RepairKit: return LoadNPCIcon(device, "RepairKit.png");
+    case BundleType::VineSeed:     return LoadNPCIcon(device, "Vine Seed.png");
+    case BundleType::RepairKit:    return LoadNPCIcon(device, "RepairKit.png");
+    case BundleType::GiftOfBattle: return GiftOfBattleIcon(device);
     default: break;
     }
 
     return nullptr;
+}
+
+// [GIFT] The Gift of Battle's inventory icon, decoded from Gw.dat: the item's own file (the model file
+// the equipment stream names) carries it, as every weapon's does (EquipmentIcons).
+ImTextureID ReplayWindow::GiftOfBattleIcon(ID3D11Device* device) const
+{
+    return EquipmentIcons::Get(m_datManager, device, kGiftOfBattleModelFileId);
 }
 
 
@@ -589,7 +629,7 @@ void ReplayWindow::DrawBundleItems()
     for (int pid : allPlayers)
     {
         BundleType bt = GetPlayerBundleType(pid, m_debugTimeline);
-        if (bt != BundleType::RepairKit && bt != BundleType::VineSeed) continue;
+        if (bt != BundleType::RepairKit && bt != BundleType::VineSeed && bt != BundleType::GiftOfBattle) continue;
 
         auto it = m_replayCtx.agents.find(pid);
         if (it == m_replayCtx.agents.end() || it->second.snapshots.empty()) continue;
@@ -609,11 +649,17 @@ void ReplayWindow::DrawBundleItems()
         InterpolateAgentPosition(it->second, m_debugTimeline, m_replayCtx.interpSettings, cx, cy, cz);
 
         XMFLOAT3 pos = ApplyMapTransformToPos(cx, cy, cz, t);
+        // [FLAG-2] As a carried flag: close up a repair kit, a seed or a gift is the one in the carrier's
+        // hand, so no icon and no label. Only past the 3D-agent distance (lodDotDist) does it show.
+        if (GroundItemClose(pos)) continue;
         float scrX, scrY;
         if (!ProjectToScreen(viewProj, vpW, vpH, pos, scrX, scrY)) continue;
 
-        const char* iconFile = (bt == BundleType::RepairKit) ? "RepairKit.png" : "Vine Seed.png";
-        ImTextureID tex = LoadNPCIcon(dev, iconFile);
+        ImTextureID tex = nullptr;
+        if (bt == BundleType::GiftOfBattle)
+            tex = GiftOfBattleIcon(dev);
+        else
+            tex = LoadNPCIcon(dev, (bt == BundleType::RepairKit) ? "RepairKit.png" : "Vine Seed.png");
         if (!tex) continue;
 
         float offsetY = iconSz * 0.8f;
@@ -622,7 +668,7 @@ void ReplayWindow::DrawBundleItems()
         dl->AddImage(tex, iconTL, iconBR, ImVec2(0, 0), ImVec2(1, 1),
                      ScaleColorAlpha(IM_COL32_WHITE, carryAlpha));
 
-        const char* label = (bt == BundleType::RepairKit) ? "Repair Kit" : "Vine Seed";
+        const char* label = BundleTypeName(bt);
         ImFont* font = ImGui::GetFont();
         ImVec2 textSz = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.f, label);
         float tx = scrX - textSz.x * 0.5f;

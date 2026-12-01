@@ -1779,6 +1779,7 @@ static std::string LedgerRowName(BattleLedger::Host& host, int key)
         return n;
     }
     return key == -1 ? "Weapon hits" : key == -2 ? "Divine Favor bonus" : key == kRowMinions ? "Minions" : key == kRowPets ? "Pets"
+         : key == kRowGiftOfBattle ? kRowGiftOfBattleName
          : key == kRowDegenUnknown ? "Degeneration (source unknown)" : "No skill named";
 }
 
@@ -1793,6 +1794,7 @@ static ImTextureID LedgerRowIcon(BattleLedger::Host& host, int key, int iconSkil
 {
     using namespace BattleLedger;
     if (IsMapRow(key)) return MapRowIcon(host, key);
+    if (key == kRowGiftOfBattle) return host.UiIcon("../Skill_Icons/PvP_Flair.png");   // the flux icon
     if (IsDegenRow(key))
         if (ImTextureID t = host.SkillIcon(DegenCondition(key))) return t;
     if (iconSkill > 0) return host.SkillIcon(iconSkill);

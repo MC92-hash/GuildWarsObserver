@@ -658,6 +658,7 @@ private:
     // over the whole match, built once the skill-use timeline exists. The pops over the followed
     // player and over the PiP target both read it, so a hit shows the same icon in either.
     void BuildDamageAttribution() const;
+    void AttributeGiftOfBattleHeals(const DamageAttribution::Inputs& in) const;   // [GIFT] the drop's flat heal
     const DamageAttribution::Table* DamageAttributionTable() const;
     void WriteCombatLogValueDump() const;   // GWO_DAMAGE_DEBUG: the combat log's damage and heal values
     mutable DamageAttribution::Table m_damageAttribution;
@@ -668,6 +669,7 @@ private:
     // recording's visual effects, the casts, the combat packets and the attack-speed snapshots.
     // Rebuilt once when the attribute ranks arrive, like the energy tracks.
     void BuildEffectTimeline() const;
+    void AddGiftOfBattleEffects(const EffectTimeline::Inputs& in) const;   // [GIFT] holders' effect, drop burning
     const EffectTimeline::Table* EffectTimelineTable() const;
     mutable EffectTimeline::Table m_effectTimeline;
     mutable bool m_effectTimelineBuilt = false;
@@ -882,6 +884,9 @@ private:
     // Which item ids are flags at which point in the match. Built before agents
     // are split, since the split depends on telling flags from map bundles.
     FlagItemRegistry m_flagItems;
+    // [GIFT] Parting Gift (December): the Gifts of Battle, built right after the agents are split, so
+    // their windows are in m_flagItems before anything classifies an item. Empty in other months.
+    std::vector<BundleTimeline> m_giftTimelines;
     FlagTimeline m_flagTimeline;
     bool m_flagTimelineBuilt = false;
     StandOwner m_obeliskLastOwner = StandOwner::Neutral;
@@ -901,16 +906,23 @@ private:
     // again, without the sparkle. Clicking it follows it, as a click on a gadget does.
     struct GroundItemSpan
     {
-        int      owner = 0;                  // 0/1 the m_flagTimeline.teams flag, 2 + i m_flagTimeline.bundles[i]
+        int      owner = 0;                  // 0/1 the m_flagTimeline.teams flag, 2 + i m_flagTimeline.bundles[i],
+                                             // kGiftGroundOwnerBase + slot a Gift of Battle
+        int      gift = -1;                  // [GIFT] the m_flagTimeline.gifts index, -1 for a flag or bundle
         uint32_t modelFileId = 0;            // the item's model
         float    start = 0.f, end = 0.f;     // timeline seconds, [start, end)
         float    x = 0.f, y = 0.f, z = 0.f;  // recorded game position
         uint16_t colourWord = 0;             // a flag's old packed colour word (0 for a bundle)
         int      worldAgentId = -1;          // the lying item's agent, when the timeline knows it
     };
-    static constexpr int kGroundItemOwners = 2 + 8;   // two flags and room for the map's bundles
+    // Two flags, room for the map's bundles, then [GIFT] slots for the Gifts of Battle lying at once
+    // (a slot holds one lying gift at a time; the end of a match can drop one per corpse together).
+    static constexpr int kGiftGroundOwnerBase = 2 + 8;
+    static constexpr int kGiftGroundSlots     = 16;
+    static constexpr int kGroundItemOwners    = kGiftGroundOwnerBase + kGiftGroundSlots;
     std::vector<GroundItemSpan> m_groundItemSpans;
     void BuildGroundItemSpans();
+    void AddGiftGroundSpans();
     // The span of `owner`'s item lying in the world at `t`, or null when it is carried, spent or on a stand.
     const GroundItemSpan* GroundItemSpanAt(int owner, float t) const;
     // Fog of war on a lying item, as DrawFlags rules it: false when it is hidden outright, else its alpha.
@@ -1179,6 +1191,8 @@ private:
     // Icon for whatever bundle a player is holding, for the single carry slot on
     // the party bars and the focused-player HUD.
     ImTextureID CarriedBundleIcon(ID3D11Device* device, int agentId) const;
+    // [GIFT] The Gift of Battle's inventory icon, from Gw.dat.
+    ImTextureID GiftOfBattleIcon(ID3D11Device* device) const;
 
     // --- Agent incarnation routing (for recycled agent IDs) ---
     // Maps originalAgentId -> list of synthetic incarnation IDs

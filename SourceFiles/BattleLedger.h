@@ -44,6 +44,13 @@ namespace BattleLedger
     };
     constexpr int kRowMinions      = -4;
     constexpr int kRowPets         = -12;   // a pet's hits, on its ranger's "Pets" row
+    // Parting Gift flux: the flat 100 a dropped Gift of Battle heals each ally in the area for, on its
+    // dropper's own row (a player's, unlike the map rows below).
+    constexpr int kRowGiftOfBattle = -13;
+    inline const char* kRowGiftOfBattleName = "Flux: Gift of Battle";
+    // Its skill id (::kGiftOfBattleSkillId, ReplayMapData.h): the cause of the burning the drop sets on
+    // foes, on their degeneration rows ("Burning from" it). It ships no icon: hosts show the flux icon.
+    constexpr int kGiftOfBattleSkill = 3404;
     constexpr int kRowDegenUnknown = -5;
     // Map effects: never a player's (src 0), shown on the board's MAP EFFECTS strip and in a
     // victim's "hit by" / "healed by" under their own name.

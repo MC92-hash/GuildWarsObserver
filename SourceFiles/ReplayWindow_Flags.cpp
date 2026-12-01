@@ -52,6 +52,7 @@ void ReplayWindow::BuildFlagTimeline()
     input.agents     = &m_replayCtx.agents;
     input.skills     = &m_replayCtx.stocData.skill;
     input.flagItems  = &m_flagItems;
+    input.gifts      = &m_giftTimelines;
     input.mapId      = m_replayCtx.mapId;
     m_flagTimeline = FlagTimelineBuilder::Build(input);
     m_flagTimelineBuilt = true;
@@ -127,10 +128,60 @@ constexpr uint32_t kGroundVineSeedModel  = 94207;
 constexpr uint32_t kGroundItemSegment    = 0x303E5306u;
 }
 
+// [GIFT] The Gifts of Battle lying in the world: one span per stretch on the ground, each in a slot of its
+// own (kGiftGroundOwnerBase + slot), since several can lie at once - a slot is reused once it is free.
+void ReplayWindow::AddGiftGroundSpans()
+{
+    struct Lying { float start, end, x, y, z; int worldAgent, gift; };
+    std::vector<Lying> lying;
+    for (size_t g = 0; g < m_flagTimeline.gifts.size(); g++)
+    {
+        const BundleTimeline& gift = m_flagTimeline.gifts[g];
+        for (size_t i = 0; i < gift.events.size(); i++)
+        {
+            const BundleTimelineEvent& ev = gift.events[i];
+            if (ev.newLocation != BundleLocation::Ground) continue;
+            const float end = (i + 1 < gift.events.size()) ? gift.events[i + 1].time
+                                                           : std::max(m_replayCtx.maxReplayTime, ev.time);
+            if (end > ev.time)
+                lying.push_back({ ev.time, end, ev.x, ev.y, ev.z, ev.worldAgentId, static_cast<int>(g) });
+        }
+    }
+    std::stable_sort(lying.begin(), lying.end(), [](const Lying& a, const Lying& b) { return a.start < b.start; });
+
+    float slotFreeAt[kGiftGroundSlots];
+    std::fill(std::begin(slotFreeAt), std::end(slotFreeAt), -FLT_MAX);
+    int overflow = 0;
+    for (const Lying& l : lying)
+    {
+        int slot = 0;
+        while (slot < kGiftGroundSlots && slotFreeAt[slot] > l.start) slot++;
+        if (slot == kGiftGroundSlots) { overflow++; continue; }
+        slotFreeAt[slot] = l.end;
+
+        GroundItemSpan span;
+        span.owner = kGiftGroundOwnerBase + slot;
+        span.gift = l.gift;
+        span.modelFileId = kGiftOfBattleModelFileId;
+        span.start = l.start; span.end = l.end;
+        span.x = l.x; span.y = l.y; span.z = l.z;
+        span.worldAgentId = l.worldAgent;
+        m_groundItemSpans.push_back(span);
+    }
+    if (overflow > 0)
+        RunLog::Line("gifts: %d lying gift span(s) beyond the %d ground slots are not drawn", overflow,
+                     kGiftGroundSlots);
+}
+
 void ReplayWindow::BuildGroundItemSpans()
 {
     m_groundItemSpans.clear();
-    if (!m_flagTimeline.valid) return;
+    if (!m_flagTimeline.valid)
+    {
+        // [GIFT] A recording without flag packets still has its gifts.
+        AddGiftGroundSpans();
+        return;
+    }
 
     // The flag's team colour as the client's old packed word: red 0xE038 (the identity), blue 0xE9A0.
     // The FLAG_ITEM word of the lying item wins (ids are recycled between the teams); the team's own
@@ -227,6 +278,8 @@ void ReplayWindow::BuildGroundItemSpans()
             addSpan(start, end, x, y, z, ev.worldAgentId);
         }
     }
+
+    AddGiftGroundSpans();
 
     std::ofstream dbg("door_debug.log", std::ios::app);
     dbg << "[GroundItem] " << m_groundItemSpans.size() << " span(s)\n";
@@ -700,8 +753,10 @@ void ReplayWindow::DrawFlags()
         if (bloc == BundleLocation::Base && !bundle.spawnResolved) continue;
 
         bool isSeed = (bundle.type == BundleType::VineSeed);
-        // [FLAG-2] A lying bundle the 3D pass drew as its own model keeps only its label.
+        // [FLAG-2] A lying seed or repair kit the 3D pass drew as its own model shows nothing 2D, as a
+        // gift: its icon and label are for the far view only.
         const bool asModel = 2 + bi < static_cast<size_t>(kGroundItemOwners) && m_groundItemModelDrawn[2 + bi];
+        if (asModel) continue;
 
         float worldX = 0, worldY = 0, worldZ = 0;
         bundle.positionAtTime(m_debugTimeline, worldX, worldY, worldZ);
@@ -722,7 +777,6 @@ void ReplayWindow::DrawFlags()
 
         constexpr float kBundleDotRadius = 5.f;
         float offsetY = iconSz * 0.8f;
-        if (!asModel)
         {
             ImU32 dotCol = isSeed ? IM_COL32(120, 220, 120, 200) : IM_COL32(210, 180, 120, 200);
             dl->AddCircleFilled(ImVec2(scrX, scrY), kBundleDotRadius,
@@ -752,6 +806,45 @@ void ReplayWindow::DrawFlags()
                     ScaleColorAlpha(IM_COL32(0, 0, 0, 200), bundleAlpha), label);
         dl->AddText(ImVec2(tx, ty),
                     ScaleColorAlpha(IM_COL32(255, 255, 255, 230), bundleAlpha), label);
+    }
+
+    // --- [GIFT] Gifts of Battle lying in the world ---
+    // Same marker as a repair kit: for the far view only. Where the 3D pass drew the model there is
+    // no dot, icon or label.
+    for (const GroundItemSpan& span : m_groundItemSpans)
+    {
+        if (span.gift < 0 || m_debugTimeline < span.start || m_debugTimeline >= span.end) continue;
+        float giftAlpha = 1.f;
+        if (!GroundItemVisible(span, giftAlpha)) continue;
+        if (span.owner < kGroundItemOwners && m_groundItemModelDrawn[span.owner]) continue;
+
+        float scrX, scrY;
+        if (!ProjectToScreen(viewProj, vpW, vpH, GroundItemRenderPos(span), scrX, scrY)) continue;
+
+        const float offsetY = iconSz * 0.8f;
+        {
+            constexpr float kGiftDotRadius = 5.f;
+            dl->AddCircleFilled(ImVec2(scrX, scrY), kGiftDotRadius,
+                                ScaleColorAlpha(IM_COL32(240, 200, 80, 200), giftAlpha));
+            dl->AddCircle(ImVec2(scrX, scrY), kGiftDotRadius,
+                          ScaleColorAlpha(IM_COL32(0, 0, 0, 180), giftAlpha), 0, 1.5f);
+            if (ImTextureID tex = GiftOfBattleIcon(dev))
+            {
+                ImVec2 iconTL(scrX - iconSz * 0.5f, scrY - offsetY - iconSz);
+                ImVec2 iconBR(iconTL.x + iconSz, iconTL.y + iconSz);
+                dl->AddImage(tex, iconTL, iconBR, ImVec2(0, 0), ImVec2(1, 1),
+                             ScaleColorAlpha(IM_COL32_WHITE, giftAlpha));
+            }
+        }
+
+        const char* label = BundleTypeName(BundleType::GiftOfBattle);
+        ImFont* font = ImGui::GetFont();
+        const float fontSize = font->FontSize;
+        const ImVec2 textSz = font->CalcTextSizeA(fontSize, FLT_MAX, 0.f, label);
+        const float tx = scrX - textSz.x * 0.5f;
+        const float ty = scrY - offsetY - iconSz - fontSize - 2.f;
+        dl->AddText(ImVec2(tx + 1.f, ty + 1.f), ScaleColorAlpha(IM_COL32(0, 0, 0, 200), giftAlpha), label);
+        dl->AddText(ImVec2(tx, ty), ScaleColorAlpha(IM_COL32(255, 255, 255, 230), giftAlpha), label);
     }
 
     // --- [FLAG-2] A lying flag, seed or repair kit is selectable, like a gadget ---
@@ -1297,6 +1390,21 @@ bool ReplayWindow::ExportFlagTimeline(const std::filesystem::path& outPath) cons
             line("  %.3f %s actor %d carrier %d confirmed %d pos %.1f %.1f world %d", ev.time,
                  kBundleLoc[static_cast<int>(ev.newLocation)], ev.actorAgentId, ev.carrierAgentId,
                  ev.carrierConfirmed ? 1 : 0, ev.x, ev.y, ev.worldAgentId);
+    }
+
+    // [GIFT] Only a Parting Gift match has any, so every other export stays byte for byte the same.
+    if (!ft.gifts.empty())
+    {
+        line("[gifts] %d", static_cast<int>(ft.gifts.size()));
+        for (const auto& g : ft.gifts)
+        {
+            line("[gift item %d] spawn %.1f %.1f events %d", g.itemId, g.spawnX, g.spawnY,
+                 static_cast<int>(g.events.size()));
+            for (const auto& ev : g.events)
+                line("  %.3f %s actor %d carrier %d confirmed %d pos %.1f %.1f world %d", ev.time,
+                     kBundleLoc[static_cast<int>(ev.newLocation)], ev.actorAgentId, ev.carrierAgentId,
+                     ev.carrierConfirmed ? 1 : 0, ev.x, ev.y, ev.worldAgentId);
+        }
     }
 
     line("[ashes holds] %d", static_cast<int>(ft.ashesHolds.size()));

@@ -1693,6 +1693,10 @@ void ReplayWindow::EnsureSkillIconIndex()
     if (m_skillIconIndex.find(DamageAttribution::kMinionApocalypse) == m_skillIconIndex.end() &&
         std::filesystem::exists(folder / "PvP_Flair.png"))
         m_skillIconIndex[DamageAttribution::kMinionApocalypse] = (folder / "PvP_Flair.png").string();
+    // [GIFT] So do the Gift of Battle's effect and its heals: the skill ships no icon of its own.
+    if (m_skillIconIndex.find(kGiftOfBattleSkillId) == m_skillIconIndex.end() &&
+        std::filesystem::exists(folder / "PvP_Flair.png"))
+        m_skillIconIndex[kGiftOfBattleSkillId] = (folder / "PvP_Flair.png").string();
 }
 
 

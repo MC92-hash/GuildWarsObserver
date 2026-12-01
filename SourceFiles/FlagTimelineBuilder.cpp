@@ -180,6 +180,8 @@ FlagTimeline FlagTimelineBuilder::Build(const Input& input)
 {
     FlagTimeline result;
     result.valid = false;
+    // [GIFT] Built beforehand from the agents alone, so they stand even without a flag stream.
+    if (input.gifts) result.gifts = *input.gifts;
 
     if (!input.flagEvents || input.flagEvents->empty())
         return result;
@@ -446,6 +448,9 @@ FlagTimeline FlagTimelineBuilder::Build(const Input& input)
             if (ard.snapshots.empty()) continue;
             const auto& s0 = ard.snapshots.front();
             if (s0.item_id == 0) continue;
+            // [GIFT] A ritualist dying with an urn drops it beside the Gifts of Battle that the deaths
+            // around him spill on the same spot: those are gifts, not his urn.
+            if (itemReg.IsGiftAt(s0.item_id, s0.time)) continue;
 
             auto nearCarrier = [&](int carrierId) {
                 float px, py, pz;
@@ -519,6 +524,8 @@ FlagTimeline FlagTimelineBuilder::Build(const Input& input)
             if (s0.item_id == 0) continue;
             if (itemReg.IsFlagAt(s0.item_id, s0.time)) continue;
             if (ashesItemAgents.count(aid)) continue;
+            // [GIFT] A Gift of Battle is not the map's bundle; it has its own timeline.
+            if (itemReg.IsGiftAt(s0.item_id, s0.time)) continue;
 
             int itemId = static_cast<int>(s0.item_id);
             auto it = std::find_if(found.begin(), found.end(),
@@ -820,6 +827,8 @@ FlagTimeline FlagTimelineBuilder::Build(const Input& input)
                 if (itemReg.IsFlagAt(s0.item_id, s0.time)) continue;
                 // Nor is a ritualist urn that borrowed the id for an instant.
                 if (ashesItemAgents.count(aid)) continue;
+                // [GIFT] Nor a Gift of Battle that borrowed it.
+                if (itemReg.IsGiftAt(s0.item_id, s0.time)) continue;
                 spans.push_back({ s0.time, ard.snapshots.back().time,
                                   s0.x, s0.y, s0.z, aid,
                                   ard.originalAgentId >= 0 ? ard.originalAgentId : aid,
@@ -1069,23 +1078,27 @@ FlagTimeline FlagTimelineBuilder::Build(const Input& input)
         // snapshot stream the bundle timeline is built from catches up, so look
         // slightly ahead rather than demanding the two agree to the millisecond.
         const float q = t + 0.5f;
-        for (auto& bundle : result.bundles) {
-            const BundleTimelineEvent* cur = nullptr;
-            for (auto& ev : bundle.events) {
-                if (ev.time > q) break;
-                cur = &ev;
+        auto carriedIn = [&](const std::vector<BundleTimeline>& list) -> bool {
+            for (auto& bundle : list) {
+                const BundleTimelineEvent* cur = nullptr;
+                for (auto& ev : bundle.events) {
+                    if (ev.time > q) break;
+                    cur = &ev;
+                }
+                if (!cur) continue;
+                if (cur->newLocation != BundleLocation::Carried) continue;
+                if (cur->carrierAgentId != playerId) continue;
+                // An inferred carrier is enough to draw the bundle on someone, but not
+                // to silence this player's flag handling: if the guess is wrong, the
+                // flag would never come off them again. A missed suppression only costs
+                // a synthesized drop, which later events can still correct.
+                if (!cur->carrierConfirmed) continue;
+                return true;
             }
-            if (!cur) continue;
-            if (cur->newLocation != BundleLocation::Carried) continue;
-            if (cur->carrierAgentId != playerId) continue;
-            // An inferred carrier is enough to draw the bundle on someone, but not
-            // to silence this player's flag handling: if the guess is wrong, the
-            // flag would never come off them again. A missed suppression only costs
-            // a synthesized drop, which later events can still correct.
-            if (!cur->carrierConfirmed) continue;
-            return true;
-        }
-        return false;
+            return false;
+        };
+        // [GIFT] A Gift of Battle fills the hands like a seed or a kit.
+        return carriedIn(result.bundles) || carriedIn(result.gifts);
     };
 
     // Phase 4a: A recording that starts after a flag was picked up. The pickup packet was sent
@@ -1285,8 +1298,11 @@ FlagTimeline FlagTimelineBuilder::Build(const Input& input)
             // their own keep the old behaviour and treat everything as a flag.
             BundleType pickedType = itemReg.Classify(static_cast<uint32_t>(e.item_id), e.time);
 
-            // Seeds and repair kits already have their own timelines from Phase 3d.
-            if (pickedType == BundleType::VineSeed || pickedType == BundleType::RepairKit)
+            // Seeds and repair kits already have their own timelines from Phase 3d, and a
+            // Gift of Battle its own from BuildGifts. On a map without a bundle of its own
+            // a gift would otherwise be taken for the picker's team flag.
+            if (pickedType == BundleType::VineSeed || pickedType == BundleType::RepairKit ||
+                pickedType == BundleType::GiftOfBattle)
             {
                 recentSpawns.erase(e.player_agent_id);
                 break;
@@ -1936,4 +1952,397 @@ FlagTimeline FlagTimelineBuilder::Build(const Input& input)
 
     result.valid = true;
     return result;
+}
+
+// ---------------------------------------------------------------------------
+// [GIFT] Parting Gift (December flux): the Gift of Battle
+//
+// Every death drops one on the corpse, players' and henchmen's alike. The recording never says
+// "gift". What it shows, in the test match of 2026-12-01 (Wizard's Isle, 9 gifts):
+//   - a new item lands on the corpse in the millisecond of the death (lifecycle AGENT_ADD 6-12 ms
+//     before the dead snapshot, 0-141 units away), BESIDE whatever bundle the victim was holding,
+//     which lands on the same tile in the same instant under the id the victim held;
+//   - the pickup packet names the taker, and only then does the equipment stream name the item:
+//     "Gift of Battle", model file 158375;
+//   - using it puts it at the holder's feet and removes it in the same millisecond, and heals the
+//     holder's party in earshot for 100 - with no skill packet;
+//   - left alone it vanishes (the wiki: about 10 s).
+// Ids are recycled freely - 379 was a ritualist urn, then a gift, then another gift - so each gift
+// is followed from its own landing, never looked up by id alone.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+struct GiftDeath
+{
+    float    time = 0.f;
+    float    x = 0.f, y = 0.f;
+    uint16_t held[2] = { 0, 0 };   // the bundle in the victim's hands just before and at the death
+};
+
+struct GiftLanding
+{
+    float    time = 0.f;
+    uint32_t itemId = 0;
+    float    x = 0.f, y = 0.f, z = 0.f;
+    int      agentId = -1;       // the world agent: original id (lifecycle) or incarnation (snapshots)
+    float    removeTime = -1.f;  // when it left the ground, -1 when the recording does not say
+    bool     instant = false;    // added and removed in the same moment: a gift being used
+};
+
+bool HoldsItem(const AgentSnapshot& s, uint32_t itemId)
+{
+    return !s.is_dead && s.weapon_type == 0 && s.weapon_item_id != 0 &&
+           static_cast<uint32_t>(s.weapon_item_id) == itemId;
+}
+}
+
+std::vector<BundleTimeline> FlagTimelineBuilder::BuildGifts(const GiftInput& in)
+{
+    std::vector<BundleTimeline> gifts;
+    if (!in.agents) return gifts;
+    const auto& agents = *in.agents;
+
+    constexpr int   kItemTypeCode = 4;
+    constexpr float kDeathWindow  = 0.5f;    // landing vs the death instant (measured 6-12 ms)
+    constexpr float kCorpseRadius = 150.f;   // landing vs the corpse (measured 0-141)
+    constexpr float kGroundLife   = 15.f;    // an untouched gift is gone after about 10 s
+    constexpr float kPickupSlack  = 0.05f;   // a pickup packet can share the landing's millisecond
+    constexpr float kHandsSlack   = 2.f;     // the taker's snapshots catch up with the packet
+    constexpr float kInstant      = 0.05f;   // add and remove this close together: used, not dropped
+    constexpr float kDefWindow    = 1.f;     // an ITEM_DEF prompted by the pickup lands this close
+    constexpr float kGiftLifetime = 10.f;    // the wiki: an untouched gift disappears after about 10 s
+    constexpr float kSameTile     = 8.f;     // a lying item's later snapshots on its own spot
+
+    // Every death, and what the victim was holding as it fell.
+    std::vector<GiftDeath> deaths;
+    for (const auto& [aid, ard] : agents)
+    {
+        const auto& s = ard.snapshots;
+        for (size_t k = 1; k < s.size(); ++k)
+        {
+            if (!s[k].is_dead || s[k - 1].is_dead) continue;
+            GiftDeath d;
+            d.time = s[k].time;
+            d.x = s[k].x; d.y = s[k].y;
+            if (s[k - 1].weapon_type == 0) d.held[0] = s[k - 1].weapon_item_id;
+            if (s[k].weapon_type == 0)     d.held[1] = s[k].weapon_item_id;
+            deaths.push_back(d);
+        }
+    }
+
+    // Every item landing. The lifecycle stream times them to the millisecond and says when each left
+    // the ground; without it, each item agent's first and last snapshot have to do.
+    std::vector<GiftLanding> landings;
+    const bool haveLifecycle = in.lifecycle && !in.lifecycle->empty();
+    if (haveLifecycle)
+    {
+        std::unordered_map<int, size_t> open;   // agent id -> its landing still on the ground
+        for (const auto& ev : *in.lifecycle)
+        {
+            if (ev.isAdd)
+            {
+                open.erase(ev.agent_id);
+                if (ev.type_code != kItemTypeCode) continue;
+                GiftLanding l;
+                l.time = ev.time;
+                l.itemId = ev.agent_type;   // an item's AGENT_ADD carries its item id there
+                l.x = ev.x; l.y = ev.y; l.z = ev.z;
+                l.agentId = ev.agent_id;
+                open[ev.agent_id] = landings.size();
+                landings.push_back(l);
+            }
+            else if (auto it = open.find(ev.agent_id); it != open.end())
+            {
+                GiftLanding& l = landings[it->second];
+                l.removeTime = ev.time;
+                l.instant = ev.time - l.time <= kInstant;
+                open.erase(it);
+            }
+        }
+    }
+    else
+    {
+        // A lying item is sampled seldom - often once - so its last snapshot says nothing about when it
+        // left the ground: removeTime stays unknown.
+        for (const auto& [aid, ard] : agents)
+        {
+            if (ard.snapshots.empty() || ard.snapshots.front().item_id == 0) continue;
+            const auto& s0 = ard.snapshots.front();
+            GiftLanding l;
+            l.time = s0.time;
+            l.itemId = s0.item_id;
+            l.x = s0.x; l.y = s0.y; l.z = s0.z;
+            l.agentId = aid;
+            landings.push_back(l);
+        }
+    }
+    float recordingEnd = 0.f;
+    for (const auto& [aid, ard] : agents)
+        if (!ard.snapshots.empty()) recordingEnd = std::max(recordingEnd, ard.snapshots.back().time);
+    std::stable_sort(landings.begin(), landings.end(),
+                     [](const GiftLanding& a, const GiftLanding& b) { return a.time < b.time; });
+
+    // The world agent the replay drew for a landing: with the lifecycle, the incarnation of its
+    // original agent that holds this item at that moment.
+    auto worldAgentOf = [&](const GiftLanding& l) -> int {
+        if (!haveLifecycle) return l.agentId;
+        int   best = -1;
+        float bestDt = 1.f;
+        for (const auto& [aid, ard] : agents)
+        {
+            if (aid != l.agentId && ard.originalAgentId != l.agentId) continue;
+            if (ard.snapshots.empty() || ard.snapshots.front().item_id != l.itemId) continue;
+            const float dt = std::abs(ard.snapshots.front().time - l.time);
+            if (dt < bestDt) { bestDt = dt; best = aid; }
+        }
+        return best;
+    };
+
+    // The equipment record the pickup at `t` prompted for this id: its model says what the item is.
+    // 0 when the stream has none (the client already knew the id, or no equipment stream).
+    auto modelNamedAtPickup = [&](uint32_t itemId, float t) -> uint32_t {
+        if (!in.equipment || !in.equipment->loaded || itemId > 0xFFFFu) return 0;
+        const Equipment::ItemDef* def =
+            in.equipment->FindByAgentItemId(static_cast<uint16_t>(itemId), t + kDefWindow);
+        if (!def || std::abs(def->firstSeen - t) > kDefWindow) return 0;
+        return def->modelFileId;
+    };
+
+    struct Taker { float time = -1.f; int agent = -1; bool confirmed = false; };
+    // The pickup packet that took the item off the ground between `from` and `until`.
+    auto packetTaker = [&](uint32_t itemId, float from, float until) -> Taker {
+        Taker t;
+        if (in.flagEvents)
+            for (const auto& pe : in.flagEvents->pickups)
+            {
+                if (static_cast<uint32_t>(pe.item_id) != itemId) continue;
+                if (pe.time < from - kPickupSlack || pe.time > until) continue;
+                if (t.agent >= 0 && pe.time >= t.time) continue;
+                t = { pe.time, pe.player_agent_id, true };
+            }
+        return t;
+    };
+    // Who took it: the packet names them; otherwise whoever is first seen with it in their hands.
+    auto findTaker = [&](uint32_t itemId, float from, float until) -> Taker {
+        Taker t = packetTaker(itemId, from, until);
+        if (t.agent >= 0) return t;
+        for (const auto& [aid, ard] : agents)
+            for (const auto& s : ard.snapshots)
+            {
+                if (s.time < from) continue;
+                if (s.time > until || (t.agent >= 0 && s.time >= t.time)) break;
+                if (HoldsItem(s, itemId)) { t = { s.time, aid, false }; break; }
+            }
+        return t;
+    };
+
+    auto isNewGift = [&](const GiftLanding& l) -> bool {
+        bool onCorpse = false;
+        for (const auto& d : deaths)
+        {
+            if (std::abs(d.time - l.time) > kDeathWindow) continue;
+            // The bundle a dying agent was holding falls beside the gift, under its own id. Asked of
+            // every death in that instant: two corpses can share a tile.
+            if (static_cast<uint32_t>(d.held[0]) == l.itemId || static_cast<uint32_t>(d.held[1]) == l.itemId)
+                return false;
+            const float dx = d.x - l.x, dy = d.y - l.y;
+            if (dx * dx + dy * dy <= kCorpseRadius * kCorpseRadius) onCorpse = true;
+        }
+        // A flag being (re)declared is a flag, wherever it lands.
+        if (in.flagEvents)
+            for (const auto& fi : in.flagEvents->items)
+                if (static_cast<uint32_t>(fi.item_id) == l.itemId && std::abs(fi.time - l.time) <= kDefWindow)
+                    return false;
+
+        // Once picked up, the item is named: that settles it either way.
+        const Taker taker = packetTaker(l.itemId, l.time, l.time + kGroundLife);
+        if (taker.agent >= 0)
+            if (const uint32_t model = modelNamedAtPickup(l.itemId, taker.time))
+                return model == kGiftOfBattleModelFileId;
+        return onCorpse;
+    };
+
+    std::vector<char> claimed(landings.size(), 0);
+    // The landing of `itemId` that ends `carrier`'s carry: in [from, until], at the carrier's feet,
+    // not yet claimed. The place matters - a later gift can be handed the same id elsewhere.
+    constexpr float kAtFeet = 300.f;
+    auto nextLanding = [&](uint32_t itemId, int carrier, float from, float until) -> int {
+        for (size_t i = 0; i < landings.size(); ++i)
+        {
+            if (claimed[i] || landings[i].itemId != itemId) continue;
+            if (landings[i].time < from) continue;
+            if (landings[i].time > until) break;
+            float px, py, pz;
+            if (GetAgentPosition(carrier, &agents, landings[i].time, px, py, pz))
+            {
+                const float dx = px - landings[i].x, dy = py - landings[i].y;
+                if (dx * dx + dy * dy > kAtFeet * kAtFeet) continue;
+            }
+            return static_cast<int>(i);
+        }
+        return -1;
+    };
+
+    for (size_t li = 0; li < landings.size(); ++li)
+    {
+        if (claimed[li] || !isNewGift(landings[li])) continue;
+        claimed[li] = 1;
+
+        BundleTimeline gift;
+        gift.itemId = static_cast<int>(landings[li].itemId);
+        gift.type   = BundleType::GiftOfBattle;
+        gift.spawnX = landings[li].x; gift.spawnY = landings[li].y; gift.spawnZ = landings[li].z;
+        gift.spawnResolved = true;
+
+        const uint32_t itemId = landings[li].itemId;
+        GiftLanding ground = landings[li];
+        // One pass per stretch on the ground; a carrier who dies with it puts it down again.
+        for (int guard = 0; guard < 16; ++guard)
+        {
+            BundleTimelineEvent lying;
+            lying.time = ground.time;
+            lying.newLocation = BundleLocation::Ground;
+            lying.x = ground.x; lying.y = ground.y; lying.z = ground.z;
+            lying.worldAgentId = worldAgentOf(ground);
+            gift.events.push_back(lying);
+
+            const float until = ground.removeTime >= 0.f ? ground.removeTime + kPickupSlack
+                                                         : ground.time + kGroundLife;
+            const Taker taker = findTaker(itemId, ground.time, until);
+
+            // The same item seen again on its own spot before it left (a straggler snapshot, or a later
+            // incarnation when there is no lifecycle) is this stretch on the ground, not a new landing.
+            const float leftAt = taker.agent >= 0 ? taker.time : until;
+            for (size_t k = 0; k < landings.size(); ++k)
+            {
+                if (claimed[k] || landings[k].itemId != itemId) continue;
+                if (landings[k].time < ground.time || landings[k].time > leftAt + 1.f) continue;
+                if (std::abs(landings[k].x - ground.x) > kSameTile || std::abs(landings[k].y - ground.y) > kSameTile)
+                    continue;
+                claimed[k] = 1;
+            }
+
+            if (taker.agent < 0)
+            {
+                // Nobody took it. It vanished when it left the ground; without the lifecycle that moment
+                // is not recorded, so the wiki's lifetime stands in. Else it still lies there at the end.
+                float goneAt = ground.removeTime;
+                if (goneAt < 0.f && !haveLifecycle && ground.time + kGiftLifetime < recordingEnd)
+                    goneAt = ground.time + kGiftLifetime;
+                if (goneAt >= 0.f)
+                {
+                    BundleTimelineEvent gone;
+                    gone.time = goneAt;
+                    gone.newLocation = BundleLocation::Consumed;
+                    gone.x = ground.x; gone.y = ground.y; gone.z = ground.z;
+                    gift.events.push_back(gone);
+                }
+                break;
+            }
+
+            BundleTimelineEvent carried;
+            carried.time = taker.time;
+            carried.newLocation = BundleLocation::Carried;
+            carried.actorAgentId = taker.agent;
+            carried.carrierAgentId = taker.agent;
+            carried.carrierConfirmed = taker.confirmed;
+            carried.x = ground.x; carried.y = ground.y; carried.z = ground.z;
+            gift.events.push_back(carried);
+
+            // When the hands empty: the first snapshot after the carry is seen without it.
+            float lastHeld = -1.f, handsEmpty = -1.f, ex = ground.x, ey = ground.y, ez = ground.z;
+            bool  died = false;
+            if (auto cit = agents.find(taker.agent); cit != agents.end())
+            {
+                for (const auto& s : cit->second.snapshots)
+                {
+                    if (s.time < taker.time - 0.1f) continue;
+                    if (lastHeld < 0.f)
+                    {
+                        if (s.time > taker.time + kHandsSlack) break;
+                        if (HoldsItem(s, itemId)) lastHeld = s.time;
+                        continue;
+                    }
+                    if (HoldsItem(s, itemId)) { lastHeld = s.time; continue; }
+                    handsEmpty = s.time;
+                    died = s.is_dead;
+                    ex = s.x; ey = s.y; ez = s.z;
+                    break;
+                }
+            }
+            if (lastHeld >= 0.f && handsEmpty < 0.f)
+                break;   // still in their hands when the recording ends
+
+            // The landing that emptied the hands: a use (gone at once), a drop, or the fall from a
+            // dying carrier. Without the hands to go by, the next landing of the id decides.
+            const float from = lastHeld >= 0.f ? lastHeld : taker.time;
+            const float to   = handsEmpty >= 0.f ? handsEmpty + 0.5f : FLT_MAX;
+            const int   next = nextLanding(itemId, taker.agent, from, to);
+            if (next >= 0 && !landings[next].instant)
+            {
+                claimed[next] = 1;
+                ground = landings[next];
+                continue;   // on the ground again
+            }
+
+            BundleTimelineEvent spent;
+            spent.newLocation = BundleLocation::Consumed;
+            spent.actorAgentId = died ? -1 : taker.agent;
+            if (next >= 0)
+            {
+                claimed[next] = 1;
+                spent.time = landings[next].time;
+                spent.x = landings[next].x; spent.y = landings[next].y; spent.z = landings[next].z;
+            }
+            else
+            {
+                if (handsEmpty < 0.f) break;   // never seen leaving the hands
+                spent.time = handsEmpty;
+                spent.x = ex; spent.y = ey; spent.z = ez;
+            }
+            gift.events.push_back(spent);
+            break;
+        }
+        gifts.push_back(std::move(gift));
+    }
+    return gifts;
+}
+
+std::vector<GiftWindow> FlagTimelineBuilder::GiftWindows(const std::vector<BundleTimeline>& gifts)
+{
+    std::vector<GiftWindow> windows;
+    windows.reserve(gifts.size());
+    for (const auto& g : gifts)
+    {
+        if (g.events.empty()) continue;
+        GiftWindow w;
+        w.itemId = static_cast<uint32_t>(g.itemId);
+        w.start  = g.events.front().time;
+        w.end    = g.events.back().newLocation == BundleLocation::Consumed ? g.events.back().time : FLT_MAX;
+        windows.push_back(w);
+    }
+    return windows;
+}
+
+std::vector<FlagTimelineBuilder::GiftCarry> FlagTimelineBuilder::GiftCarries(const std::vector<BundleTimeline>& gifts)
+{
+    std::vector<GiftCarry> carries;
+    for (const auto& g : gifts)
+        for (size_t i = 0; i < g.events.size(); i++)
+        {
+            const BundleTimelineEvent& ev = g.events[i];
+            if (ev.newLocation != BundleLocation::Carried || ev.carrierAgentId < 0) continue;
+            GiftCarry c;
+            c.carrier = ev.carrierAgentId;
+            c.start   = ev.time;
+            if (i + 1 < g.events.size())
+            {
+                c.end  = g.events[i + 1].time;
+                c.used = g.events[i + 1].newLocation == BundleLocation::Consumed;
+            }
+            carries.push_back(c);
+        }
+    std::sort(carries.begin(), carries.end(), [](const GiftCarry& a, const GiftCarry& b) { return a.start < b.start; });
+    return carries;
 }
