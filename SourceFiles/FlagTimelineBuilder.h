@@ -149,6 +149,10 @@ struct FlagTimeline {
     std::unordered_set<int> allFlagItemIds;   // all item_ids from FLAG_ITEM events
     // Vine seeds / repair kits; empty on maps without them.
     std::vector<BundleTimeline> bundles;
+    // [GIFT] Parting Gift (December): one timeline per Gift of Battle, not per item id - the ids are
+    // recycled from one gift to the next. Ground -> Carried -> Consumed (used or vanished), with a
+    // Ground again when its carrier dies holding it. Empty in every other month.
+    std::vector<BundleTimeline> gifts;
     // Ritualist urns, on every map — they are not carryables, but they have to
     // be recognised here or they are reconstructed as one.
     std::vector<AshesHold> ashesHolds;
@@ -173,8 +177,29 @@ public:
         // Tells flags from map bundles. Item ids are recycled between the two, so
         // without this every classification here is a coin flip.
         const FlagItemRegistry*                         flagItems  = nullptr;
+        // [GIFT] The match's Gift of Battle timelines (BuildGifts), carried into the result as they
+        // are. Their windows must already be in flagItems, so no phase here takes a gift for a flag
+        // or for the map's own bundle.
+        const std::vector<BundleTimeline>*              gifts      = nullptr;
         int mapId = 0;
     };
 
     static FlagTimeline Build(const Input& input);
+
+    // [GIFT] Parting Gift (December flux): every death drops a Gift of Battle on the corpse. Call only in
+    // a Parting Gift match; agents must already be split into incarnations and the lifecycle remapped.
+    struct GiftInput {
+        const std::unordered_map<int, AgentReplayData>* agents     = nullptr;
+        const std::vector<LifecycleEvent>*              lifecycle  = nullptr;   // may be empty
+        const FlagEventData*                            flagEvents = nullptr;   // the pickup packets
+        const Equipment::Data*                          equipment  = nullptr;   // names a picked-up gift
+    };
+    static std::vector<BundleTimeline> BuildGifts(const GiftInput& input);
+    // The stretch of the match each gift existed for, for FlagItemRegistry::SetGifts.
+    static std::vector<GiftWindow> GiftWindows(const std::vector<BundleTimeline>& gifts);
+    // Each stretch a player held a gift: from the pickup to the drop that used it (`used`), to the
+    // landing that took it from him (a death), or FLT_MAX when the recording ends with it held.
+    // Sorted by start.
+    struct GiftCarry { int carrier = -1; float start = 0.f; float end = FLT_MAX; bool used = false; };
+    static std::vector<GiftCarry> GiftCarries(const std::vector<BundleTimeline>& gifts);
 };

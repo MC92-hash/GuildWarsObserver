@@ -978,6 +978,7 @@ void DrawBody(const Data& d, Host& host, ViewState& st, float r0, float r1, cons
             // condition), 0 for its own.
             auto SkillCell = [&](ImVec2 p, int key, const std::string& name, int iconSkill = 0) {
                 ImTextureID ic = IsMapRow(key) ? MapIcon(key)
+                               : key == kRowGiftOfBattle ? host.UiIcon("../Skill_Icons/PvP_Flair.png")
                                : iconSkill > 0 ? host.SkillIcon(iconSkill)
                                : key > 0 ? host.SkillIcon(key)
                                : key == -1 || key == kRowMinions ? host.UiIcon("kill.png")
@@ -1063,6 +1064,7 @@ void DrawBody(const Data& d, Host& host, ViewState& st, float r0, float r1, cons
                         if (cause > 0) nm += " from";
                     }
                     else nm = r->key == -1 ? "Weapon hits" : r->key == -2 ? "Divine Favor bonus" : r->key == kRowMinions ? "Minions" : r->key == kRowPets ? "Pets"
+                            : r->key == kRowGiftOfBattle ? kRowGiftOfBattleName
                             : r->key == kRowDegenUnknown ? "Degeneration (source unknown)" : "No skill named";
                     int icon = r->icon;
                     if (IsDegenRow(r->key) && host.SkillIcon(DegenCondition(r->key)) != nullptr) icon = DegenCondition(r->key);

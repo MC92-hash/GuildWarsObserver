@@ -3,7 +3,9 @@
 #include "ReplayWindow_Internal.h"
 #include "SkillDatabase.h"
 #include "MaxHpSolver.h"
+#include "RunLog.h"
 #include <algorithm>
+#include <climits>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -125,6 +127,7 @@ void ReplayWindow::BuildDamageAttribution() const
         };
 
     m_damageAttribution = Build(in);
+    AttributeGiftOfBattleHeals(in);
     m_damagePops.clear();
     m_damageAttributionBuilt = true;
     m_damageAttributionUsedAttributes = m_attributesDeduced;
@@ -161,6 +164,78 @@ void ReplayWindow::BuildDamageAttribution() const
                 in.packets[i].amount, m_damageAttribution.maxHpFix[i], in.packets[i].maxHp);
     }
     fclose(f);
+}
+
+// [GIFT] A dropped Gift of Battle heals every ally in the area for a flat 100 Health. The packets name
+// the dropper as their cause, in the drop's millisecond, and no skill explains them (test match of
+// 2026-12-01: 6 packets at each of the two drops). They are the dropper's, with the gift's skill id; a
+// target the dropper also healed with a skill in that tick keeps the skill's packet, and the gift's is
+// the unexplained one, else the one nearest 100. The flat amount also reads the target's maximum
+// Health, so the number shows the 100 (80 under Deep Wound) where the estimate is off.
+void ReplayWindow::AttributeGiftOfBattleHeals(const DamageAttribution::Inputs& in) const
+{
+    if (m_giftTimelines.empty()) return;
+    const auto& combat = m_replayCtx.stocData.combat;
+    auto& packets = m_damageAttribution.packets;
+    auto& fixes = m_damageAttribution.maxHpFix;
+
+    struct Drop { float time; int dropper; };
+    std::vector<Drop> drops;
+    for (const FlagTimelineBuilder::GiftCarry& c : FlagTimelineBuilder::GiftCarries(m_giftTimelines))
+    {
+        if (!c.used) continue;
+        auto it = m_replayCtx.agents.find(c.carrier);
+        const int raw = it != m_replayCtx.agents.end() && it->second.originalAgentId >= 0 ? it->second.originalAgentId : c.carrier;
+        drops.push_back({ c.end, raw });
+    }
+    if (drops.empty()) return;
+    std::sort(drops.begin(), drops.end(), [](const Drop& a, const Drop& b) { return a.time < b.time; });
+
+    constexpr float kDropTick = 0.06f;
+    std::map<std::pair<size_t, int>, std::vector<size_t>> byTarget;   // (drop, target) -> heal packets
+    for (size_t i = 0; i < combat.size() && i < packets.size(); ++i)
+    {
+        const CombatEvent& ce = combat[i];
+        if (ce.type != "HEAL" || ce.caster_id == 0) continue;
+        auto d = std::lower_bound(drops.begin(), drops.end(), ce.time - kDropTick,
+                                  [](const Drop& a, float t) { return a.time < t; });
+        for (; d != drops.end() && d->time <= ce.time + kDropTick; ++d)
+            if (d->dropper == ce.caster_id)
+            {
+                byTarget[{ static_cast<size_t>(d - drops.begin()), ce.target_id }].push_back(i);
+                break;
+            }
+    }
+    int healed = 0;
+    for (const auto& [key, list] : byTarget)
+    {
+        size_t pick = list.front();
+        if (list.size() > 1)
+        {
+            int bestScore = INT_MAX;
+            for (size_t i : list)
+            {
+                const int score = packets[i].skillId == 0 ? -1 : std::abs(in.packets[i].amount - kGiftOfBattleHeal);
+                if (score < bestScore) { bestScore = score; pick = i; }
+            }
+        }
+        DamageAttribution::Result& r = packets[pick];
+        r.skillId   = kGiftOfBattleSkillId;
+        r.rule      = DamageAttribution::Rule::None;
+        r.weaponHit = false;
+        r.creditTo  = 0;
+        ++healed;
+
+        const DamageAttribution::Packet& p = in.packets[pick];
+        const int expected = p.deepWound ? kGiftOfBattleHeal * 4 / 5 : kGiftOfBattleHeal;
+        const double value = std::fabs(combat[pick].value);
+        if (pick < fixes.size() && value > 0.0 && std::abs(p.amount - expected) >= 2)
+        {
+            const long long maxHp = std::llround(expected / value);
+            if (maxHp >= 100 && maxHp <= 3000) fixes[pick] = static_cast<uint32_t>(maxHp);
+        }
+    }
+    RunLog::Line("gifts: %d Gift of Battle heal packet(s) given to their droppers (%zu drop(s))", healed, drops.size());
 }
 
 // Beside the damage dump: %TEMP%\gwo_combatlog_<match>.txt, one line per damage or heal row of the

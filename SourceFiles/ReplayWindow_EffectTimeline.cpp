@@ -2,6 +2,7 @@
 #include "ReplayWindow.h"
 #include "ReplayWindow_Internal.h"
 #include "SkillDatabase.h"
+#include "RunLog.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -190,6 +191,7 @@ void ReplayWindow::BuildEffectTimeline() const
         };
 
     m_effectTimeline = Build(in);
+    AddGiftOfBattleEffects(in);
     m_effectTimelineBuilt = true;
     m_effectTimelineUsedAttributes = m_attributesDeduced;
     m_effectTimelineUsedFlags = m_flagTimelineBuilt;
@@ -289,6 +291,92 @@ void ReplayWindow::BuildEffectTimeline() const
         }
     }
     fclose(f);
+}
+
+// [GIFT] Gift of Battle (Parting Gift flux): the recording has no effect packet for it, so each holder
+// carries it from the pickup until he lets the gift go or its 30 s run out. Picking up another gift
+// while still holding one gives no new effect (wiki): a hold that starts as the last one ended keeps
+// the first one's timer.
+void ReplayWindow::AddGiftOfBattleEffects(const EffectTimeline::Inputs& in) const
+{
+    using namespace EffectTimeline;
+    if (m_giftTimelines.empty()) return;
+    const float matchEnd = in.matchEnd;
+    const std::vector<FlagTimelineBuilder::GiftCarry> carries = FlagTimelineBuilder::GiftCarries(m_giftTimelines);
+    constexpr float kBackToBack = 0.25f;
+    std::unordered_map<int, std::pair<float, size_t>> last;   // holder -> (end of his last hold, its effect)
+    for (const FlagTimelineBuilder::GiftCarry& c : carries)
+    {
+        std::vector<Effect>& list = m_effectTimeline.byAgent[c.carrier];
+        auto prev = last.find(c.carrier);
+        Effect* e = nullptr;
+        if (prev != last.end() && c.start <= prev->second.first + kBackToBack)
+            e = &list[prev->second.second];
+        else
+        {
+            Effect fresh;
+            fresh.agent       = c.carrier;
+            fresh.skillId     = kGiftOfBattleSkillId;
+            fresh.caster      = c.carrier;
+            fresh.kind        = Kind::Other;
+            fresh.start       = c.start;
+            fresh.expectedEnd = c.start + kGiftOfBattleDuration;
+            fresh.endExact    = true;   // the pickup and the drop are both recorded
+            fresh.label       = "Gift of Battle";
+            list.push_back(fresh);
+            e = &list.back();
+        }
+        e->end = std::min(c.end, e->expectedEnd);
+        if (matchEnd > 0.f) e->end = std::min(e->end, matchEnd);
+        e->natural   = e->end >= e->expectedEnd - 0.01f;
+        e->endSource = e->natural ? EndSource::Description : c.end >= matchEnd && matchEnd > 0.f ? EndSource::MatchEnd
+                                                                                                 : EndSource::EndEffect;
+        last[c.carrier] = { c.end, static_cast<size_t>(e - list.data()) };
+    }
+    for (const auto& entry : last)
+    {
+        std::vector<Effect>& list = m_effectTimeline.byAgent[entry.first];
+        std::stable_sort(list.begin(), list.end(), [](const Effect& a, const Effect& b) { return a.start < b.start; });
+    }
+
+    // The drop also sets every foe in the area on fire for 8 s (wiki). A Burning that rises on a foe of
+    // the dropper as the gift is used, in the area around him, with no cast to explain it, is his, with
+    // the gift as its cause: the degeneration it deals goes on his ledger ("Burning from" the gift).
+    // The area is the heal's, measured on the test match of 2026-12-01: allies at 164-323 from the
+    // dropper were healed, those at 363-407 not - "in the area" 322, + the effect timeline's 35 blur.
+    // The rise lags the drop as a condition's visual lags its cause's landing.
+    if (!in.team) return;
+    constexpr float kArea = 322.f + 35.f;
+    constexpr float kRiseBefore = 0.15f, kRiseAfter = 0.6f;
+    int burned = 0;
+    for (const FlagTimelineBuilder::GiftCarry& c : carries)
+    {
+        if (!c.used) continue;
+        const int side = in.team(c.carrier);
+        if (!side) continue;
+        float dx = 0.f, dy = 0.f;
+        const bool placed = in.position && in.position(c.carrier, c.end, dx, dy);
+        for (auto& [agent, list] : m_effectTimeline.byAgent)
+        {
+            const int theirs = in.team(agent);
+            if (!theirs || theirs == side) continue;
+            for (Effect& e : list)
+            {
+                if (e.start > c.end + kRiseAfter) break;
+                if (e.kind != Kind::Condition || e.skillId != kBurning || e.causeSkill != 0 || e.start < c.end - kRiseBefore)
+                    continue;
+                if (placed)
+                {
+                    float x = 0.f, y = 0.f;
+                    if (!in.position(agent, c.end, x, y) || (x - dx) * (x - dx) + (y - dy) * (y - dy) > kArea * kArea) continue;
+                }
+                e.causeSkill = kGiftOfBattleSkillId;
+                e.caster     = c.carrier;
+                ++burned;
+            }
+        }
+    }
+    if (burned) RunLog::Line("gifts: %d Burning(s) given to the gift's dropper", burned);
 }
 
 const EffectTimeline::Table* ReplayWindow::EffectTimelineTable() const

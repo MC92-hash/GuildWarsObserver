@@ -1031,6 +1031,10 @@ static void EnsureSkillIconIndex()
         catch (...) { continue; }
         g_skillIconIndex[skillId] = entry.path().string();
     }
+    // [GIFT] The Gift of Battle (Parting Gift flux) ships no icon: the flux icon, as in a replay.
+    const std::string flux = folder + "\\PvP_Flair.png";
+    if (!g_skillIconIndex.count(BattleLedger::kGiftOfBattleSkill) && std::filesystem::exists(flux))
+        g_skillIconIndex[BattleLedger::kGiftOfBattleSkill] = flux;
 }
 
 static ImTextureID GetSkillIcon(int skillId, const SkillDatabaseView* view = nullptr)
@@ -9313,7 +9317,9 @@ namespace
         std::string SkillName(int skillId) override
         {
             const SkillInfo* si = m_view.Get(skillId);
-            return si ? si->name : "Skill " + std::to_string(skillId);
+            if (si) return si->name;
+            if (skillId == BattleLedger::kGiftOfBattleSkill) return "Gift of Battle";   // no skill-database row
+            return "Skill " + std::to_string(skillId);
         }
         const BitmapFont* Digits(int m) override
         {

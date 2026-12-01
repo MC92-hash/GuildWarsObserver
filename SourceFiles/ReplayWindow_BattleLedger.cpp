@@ -205,9 +205,18 @@ void ReplayWindow::BuildBattleLedger() const
             }
         }
         else
+        {
             ln.kind = r.rule == DamageAttribution::Rule::StruckHeal  ? Kind::Prevented
                     : r.rule == DamageAttribution::Rule::DivineFavor ? Kind::DivineFavor
                                                                      : Kind::Heal;
+            // [GIFT] A dropped Gift of Battle's heal: its dropper's, on his "Flux: Gift of Battle" row.
+            static_assert(BattleLedger::kGiftOfBattleSkill == kGiftOfBattleSkillId);
+            if (r.skillId == kGiftOfBattleSkillId)
+            {
+                ln.rowKey  = BattleLedger::kRowGiftOfBattle;
+                ln.skillId = kGiftOfBattleSkillId;
+            }
+        }
         m_ledger.push_back(ln);
     }
 

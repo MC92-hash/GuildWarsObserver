@@ -1778,17 +1778,44 @@ struct StoCLordDamageEvent
 // Bundle type classification for items that can be picked up as bundles
 // ---------------------------------------------------------------------------
 
-enum class BundleType : uint8_t { Unknown, Flag, RepairKit, VineSeed };
+// GiftOfBattle: the bundle a death drops under the December flux, Parting Gift. Appended last so the
+// numbers the older types print as (the --export-flag-timeline dump) stay what they were.
+enum class BundleType : uint8_t { Unknown, Flag, RepairKit, VineSeed, GiftOfBattle };
 
 inline const char* BundleTypeName(BundleType bt)
 {
     switch (bt) {
-    case BundleType::Flag:      return "Flag";
-    case BundleType::RepairKit: return "Repair Kit";
-    case BundleType::VineSeed:  return "Vine Seed";
-    default:                    return nullptr;
+    case BundleType::Flag:         return "Flag";
+    case BundleType::RepairKit:    return "Repair Kit";
+    case BundleType::VineSeed:     return "Vine Seed";
+    case BundleType::GiftOfBattle: return "Gift of Battle";
+    default:                       return nullptr;
     }
 }
+
+// The Gift of Battle's model file, as the equipment stream names it when a player picks one up. Its
+// inventory icon lives in the same file (EquipmentIcons).
+inline constexpr uint32_t kGiftOfBattleModelFileId = 158375;
+
+// [GIFT] The Gift of Battle's skill (GWCA Gift_of_Battle): the effect its holder carries, and what the
+// drop heals with. The recording has no effect packet for it and the skill database no row, so the
+// replay names it, gives it the flux icon and the wiki's description.
+inline constexpr int   kGiftOfBattleSkillId  = 3404;
+inline constexpr float kGiftOfBattleDuration = 30.f;
+inline constexpr int   kGiftOfBattleHeal     = 100;    // flat, to every ally in the area (owner, 2026-12-01)
+inline constexpr const char* kGiftOfBattleDescription =
+    "For 30 seconds, you move 33% faster while holding this bundle. When you drop this bundle, all allies "
+    "in the area are healed for 100 Health, and all foes in the area are set on fire for 8 seconds.";
+
+// [GIFT] One Gift of Battle's life: from the moment it landed on a corpse until it was used, vanished
+// or the recording ended. Item ids are recycled - in the test match of 2026-12-01 id 379 is a ritualist
+// urn, then a gift, then a second gift - so a gift is a stretch of time for an id, never the id itself.
+struct GiftWindow
+{
+    uint32_t itemId = 0;
+    float    start  = 0.f;
+    float    end    = FLT_MAX;
+};
 
 // The carryable a map hands out besides its flags. Item ids cannot answer this:
 // the server recycles them freely, so an id that is a repair kit early in a match
@@ -2152,9 +2179,26 @@ public:
         return word;
     }
 
+    // [GIFT] The Gift of Battle windows of a Parting Gift match (FlagTimelineBuilder::BuildGifts).
+    // Empty in every other match, which leaves every answer below exactly as it was.
+    void SetGifts(std::vector<GiftWindow> gifts) { m_gifts = std::move(gifts); }
+
+    bool IsGiftAt(uint32_t itemId, float time) const
+    {
+        if (itemId == 0 || m_gifts.empty()) return false;
+        // The same slack the flag check allows: a snapshot can be stamped a hair off the packet.
+        constexpr float kTolerance = 0.25f;
+        for (const auto& g : m_gifts)
+            if (g.itemId == itemId && time >= g.start - kTolerance && time <= g.end + kTolerance)
+                return true;
+        return false;
+    }
+
     bool IsFlagAt(uint32_t itemId, float time) const
     {
         if (itemId == 0) return false;
+        // A gift can inherit an id a flag had earlier in the match; while it is a gift it is not a flag.
+        if (IsGiftAt(itemId, time)) return false;
         // Replays recorded before flag_events existed have nothing to go on, so
         // fall back to the per-map table there.
         if (m_firstDeclared.empty()) return IsFlagItemId(m_mapId, itemId);
@@ -2166,11 +2210,12 @@ public:
         return it->second <= time + kTolerance;
     }
 
-    // What the given item id is at the given moment. Anything carryable that is
-    // not a flag is whatever bundle the map hands out.
+    // What the given item id is at the given moment. A Parting Gift gift is recognised first, since it
+    // lands on any map; anything else carryable that is not a flag is whatever bundle the map hands out.
     BundleType Classify(uint32_t itemId, float time) const
     {
         if (itemId == 0) return BundleType::Unknown;
+        if (IsGiftAt(itemId, time)) return BundleType::GiftOfBattle;
         if (IsFlagAt(itemId, time)) return BundleType::Flag;
         return MapBundleType(m_mapId);
     }
@@ -2180,6 +2225,7 @@ private:
     static constexpr uint32_t kBlueFlagColourWord = 59808;   // 0xE9A0
     std::unordered_map<uint32_t, float> m_firstDeclared;
     std::unordered_map<uint32_t, std::vector<std::pair<float, uint16_t>>> m_colourWords;
+    std::vector<GiftWindow> m_gifts;
     int m_mapId = 0;
 };
 

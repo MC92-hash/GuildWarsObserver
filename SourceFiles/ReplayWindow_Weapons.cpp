@@ -244,9 +244,10 @@ ReplayWindow::EquippedWeapon ReplayWindow::ResolveEquippedWeapon(const AgentRepl
         {
             switch (m_flagItems.Classify(out.item->itemId, snap.time))
             {
-                case BundleType::Flag:      out.modelFileId = kFlagModelFileId;      break;
-                case BundleType::RepairKit: out.modelFileId = kRepairKitModelFileId; break;
-                case BundleType::VineSeed:  out.modelFileId = kVineSeedModelFileId;  break;
+                case BundleType::Flag:         out.modelFileId = kFlagModelFileId;         break;
+                case BundleType::RepairKit:    out.modelFileId = kRepairKitModelFileId;    break;
+                case BundleType::VineSeed:     out.modelFileId = kVineSeedModelFileId;     break;
+                case BundleType::GiftOfBattle: out.modelFileId = kGiftOfBattleModelFileId; break;
                 default: break;
             }
         }
@@ -278,6 +279,10 @@ void ReplayWindow::CollectHandHeldModelFileIds(std::vector<uint32_t>& out) const
     unique.insert(kFlagModelFileId);
     unique.insert(kRepairKitModelFileId);
     unique.insert(kVineSeedModelFileId);
+    // [GIFT] A December match drops a Gift of Battle on every corpse. One nobody picks up is named by no
+    // item record, yet it lies on the ground as its own model.
+    if (MatchFlux() == AttributeModel::Flux::PartingGift)
+        unique.insert(kGiftOfBattleModelFileId);
 
     const auto& equipment = m_replayCtx.stocData.equipment;
     if (!equipment.loaded) {
