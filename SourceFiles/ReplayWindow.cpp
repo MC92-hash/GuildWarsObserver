@@ -2781,9 +2781,17 @@ void ReplayWindow::StepPlaceProps()
 
                 if (segFallback != SIZE_MAX)
                 {
+                    // Imperial Isle's trees and planters sway on the client's own rig: its bone
+                    // hierarchy (the parser chains the trunk's root under a branch) and group 0 for
+                    // the planters' bricks, which carry no group field (bone 6, the still one).
+                    const bool imperialSway = m_replayCtx.datMapId == 0x28736 &&
+                        (fileHash == 0x25A21 || fileHash == 0x25AA4 || fileHash == 0x25CB7 || fileHash == 0x28664);
+                    std::vector<int32_t> parents;
+                    const bool clientParents = imperialSway && AgentEffectsClientBoneParents(fileHash, parents);
                     SetupAnimatedProp(i, *modelFilePtr, fileHash,
                                       propMeshes, perObjectCBs, meshIds,
-                                      perMeshTexIds, pst, segHash, segFallback);
+                                      perMeshTexIds, pst, segHash, segFallback, 0, {}, 0, 0,
+                                      clientParents ? &parents : nullptr, imperialSway);
                 }
                 else if (const MapAmbientProp* ambient = FindMapAmbientProp(fileHash))
                 {

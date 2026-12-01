@@ -435,7 +435,10 @@ private:
                            uint32_t animFileHash = 0,
                            const std::unordered_map<size_t, uint32_t>& submeshBoneOverride = {},
                            uint32_t loopStartUnits = 0, uint32_t loopEndUnits = 0,
-                           const std::vector<int32_t>* boneParents = nullptr);
+                           const std::vector<int32_t>* boneParents = nullptr,
+                           // A vertex without a group field reads as group 0, as in the client
+                           // (see SetupDoorHingeMirror).
+                           bool ungroupedAsGroupZero = false);
 
     // Uncharted Isle double-gate setup. Locks the pillar/frame submesh (staticSubmesh)
     // static, animates the open segment (hash 0x303419C9), and drives the second leaf
