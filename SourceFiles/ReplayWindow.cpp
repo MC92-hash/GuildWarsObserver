@@ -2812,6 +2812,7 @@ void ReplayWindow::StepLoadInit()
     m_druidBridgeGadgets.clear();
     m_catapultProps.clear();
     m_catapultPropsResolved = false;
+    m_mapPropEffects.clear();
     m_propModelFiles.clear();
     m_propModelFiles.reserve(m_totalPropFilenames);
     m_propModelFileHashes.clear();
@@ -3044,6 +3045,14 @@ void ReplayWindow::StepPlaceProps()
                 uint32_t fileHash = m_propModelFileHashes[prop_info.filename_index];
                 uint32_t segHash = 0;
                 size_t   segFallback = SIZE_MAX;
+
+                // A prop the effect player draws: its static meshes stay hidden, the effect stands in its place.
+                if (!perObjectCBs.empty() && AgentEffectsTakesMapProp(fileHash))
+                {
+                    for (const auto meshId : meshIds)
+                        map_renderer->GetMeshManager()->SetMeshShouldRender(meshId, false);
+                    m_mapPropEffects.push_back({fileHash, perObjectCBs[0].world});
+                }
 
                 // DIAGNOSTIC: dump every prop hash on Druid's Isle so we can locate the
                 // vine-bridge model (it did not match 0x29FD in the static prop loop),
