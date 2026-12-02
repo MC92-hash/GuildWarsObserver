@@ -22,7 +22,7 @@ namespace
 
 bool ReplayWindow::SpoilersHidden() const
 {
-    return !m_liveMode && SpoilerFree::Get().IsHidden(m_matchMeta.folder_name);
+    return SpoilerFree::Get().IsHidden(m_matchMeta.folder_name);
 }
 
 float ReplayWindow::SpoilerAxisEnd(float maxT) const
@@ -48,7 +48,6 @@ void ReplayWindow::SpoilerToast(const char* text)
 // Called every tick once loaded, after the clock has moved (next to ApplyLinkView).
 void ReplayWindow::UpdateSpoilers()
 {
-    if (m_liveMode) return;
     const std::string& folder = m_matchMeta.folder_name;
     SpoilerFree& sf = SpoilerFree::Get();
     const bool hidden = sf.IsHidden(folder);

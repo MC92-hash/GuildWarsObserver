@@ -299,9 +299,9 @@ static AppTab draw_app_ribbon(AppTab current)
                     ImVec2(mx.x - 3.f * s, mx.y - 2.f * s), ivory, 1.f, 0, 1.f * s);
             ImGui::PopID();
         }
-        // The discovery tour's first step: the four public tabs (never the developer build's Trials).
+        // The discovery tour's first step: the four public tabs.
         tour::AnchorRect("app.tabs", ImVec2(l.navX, 8.f * s),
-            ImVec2(l.navX + std::min(kAppTabCount, 4) * l.tabWidth, ruleY - 3.f * s));
+            ImVec2(l.navX + 4.f * l.tabWidth, ruleY - 3.f * s));
     }
     ImGui::End();
     ImGui::PopStyleColor();

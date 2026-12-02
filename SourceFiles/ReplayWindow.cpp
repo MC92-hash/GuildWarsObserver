@@ -7676,7 +7676,7 @@ void ReplayWindow::DrawImGuiOverlay()
             DrawShareLinkMenuItems();
             ImGui::Separator();
             if (ImGui::MenuItem("Take the replay tour", nullptr, false,
-                                !m_liveMode && m_loadingPhase == LoadingPhase::Ready))
+                                m_loadingPhase == LoadingPhase::Ready))
                 tour::Start(tour::Tour::Replay, this);
             if (ImGui::MenuItem("Close Replay"))
             {
@@ -8283,14 +8283,14 @@ void ReplayWindow::DrawImGuiOverlay()
     // Last, so the clip's box sits over every panel and its tag over the whole interface.
     DrawClipEditor();
 
-    // The discovery tour over all of it (ui/DiscoveryTour.h); never in a live (Trials) window.
+    // The discovery tour over all of it (ui/DiscoveryTour.h).
     {
         ProcessTourShot();
         RegisterTourActions();
         tour::Host host;
         host.tour = tour::Tour::Replay;
         host.window = this;
-        host.onScreen = !m_liveMode && m_loadingPhase == LoadingPhase::Ready && !m_clipSelfTestShotPending;
+        host.onScreen = m_loadingPhase == LoadingPhase::Ready && !m_clipSelfTestShotPending;
         host.searchOpen = m_searchOpen;
         host.spoilersHidden = SpoilersHidden();
         host.keyName = &TourKeyName;

@@ -16,7 +16,7 @@
 
 void ReplayWindow::ProcessTourShot()
 {
-    if (s_tourShotDir.empty() || m_tourShotStage >= 99 || m_liveMode) return;
+    if (s_tourShotDir.empty() || m_tourShotStage >= 99) return;
     if (m_loadingPhase != LoadingPhase::Ready) return;
 
     const double now = ImGui::GetTime();
