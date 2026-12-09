@@ -60,7 +60,8 @@ void ReplayWindow::SetupAnimatedProp(
     uint32_t loopStartUnits,
     uint32_t loopEndUnits,
     const std::vector<int32_t>* boneParents,
-    bool ungroupedAsGroupZero)
+    bool ungroupedAsGroupZero,
+    uint32_t maxClipBones)
 {
     if (!m_datManager || !m_hashIndex || !m_mapRenderer)
         return;
@@ -85,7 +86,7 @@ void ReplayWindow::SetupAnimatedProp(
         if (!fileData)
             return;
         size_t fileSize = m_datManager->get_MFT()[mftIndex].uncompressedSize;
-        clipOpt = GW::Parsers::ParseAnimationFromFile(fileData, fileSize);
+        clipOpt = GW::Parsers::ParseAnimationFromFile(fileData, fileSize, maxClipBones);
         delete[] fileData;
     }
     else
@@ -247,6 +248,157 @@ void ReplayWindow::SetupAnimatedProp(
     prop.pixelShaderType = pst;
 
     m_mapRenderer->AddAnimatedProp(std::move(prop));
+}
+
+// ---------------------------------------------------------------------------
+// Druid's Isle base gates: 0x2CA7 (south base, object 5733) and 0x2CA1 (north base, object 55597).
+//
+// A wall of vines, about 170 pieces each on its own scale bone (349 / 345 bones, 177 skinning
+// outputs). Segment 0x31D3EDC8 (0.10 - 2.00 s) grows the pieces 0.1 -> 1.0 and its END is the
+// closed gate: the client plays it at map load with the "already there" flag (recorded door
+// animation 3, about 00:02). Segment 0x36F05E31 (4.67 - 6.00 s) withers them to almost nothing:
+// door animation 9 at about 01:00, and the gate never comes back. Gw.exe turns the recorded number
+// into the segment through its table at 0xB99CB0 (3 -> 0x31D3EDC8, 9 -> 0x36F05E31).
+//
+// Everything below is opt-in for these two files and touches no other prop:
+//   - the clip has more bones than the parser's usual 256 limit;
+//   - the bone parents are the client's pop-count reading; the parser's own guess reads the
+//     stream as direct parents, which throws the stone base and the rocks 1600 units down;
+//   - the motion is scale keys, which only the matrix-stack skinning applies;
+//   - the stone base's vertices carry no group field and read group 0, as in the client.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+// The client's bone parents for a model's FA1 clip: per bone, push, pop n (the low byte of its
+// bind pose entry), parent = the restored top (MdlAnim 0x7805E0, as AgentEffects::LoadModel reads
+// it). Empty when the chunk cannot be read.
+std::vector<int32_t> Fa1ClientBoneParents(const uint8_t* data, size_t size)
+{
+    using namespace GW::Parsers;
+    size_t chunk = 0, chunkSize = 0;
+    if (!FindChunk(data, size, CHUNK_ID_FA1, chunk, chunkSize) || chunkSize < sizeof(FA1Header) ||
+        chunk + chunkSize > size)
+        return {};
+    FA1Header header;
+    std::memcpy(&header, data + chunk, sizeof(header));
+    const size_t first = sizeof(FA1Header) + static_cast<size_t>(header.boundingCylinderCount) * 16 +
+                         static_cast<size_t>(header.transformDataSize) * sizeof(BB9SequenceEntry);
+    const size_t count = header.bindPoseBoneCount;
+    if (count == 0 || first + count * sizeof(FA1BindPoseEntry) > chunkSize)
+        return {};
+
+    std::vector<int32_t> parents;
+    parents.reserve(count);
+    std::vector<int32_t> saved = {-1};
+    size_t depth = 0;
+    int32_t current = -1;
+    for (size_t i = 0; i < count; i++)
+    {
+        FA1BindPoseEntry entry;
+        std::memcpy(&entry, data + chunk + first + i * sizeof(FA1BindPoseEntry), sizeof(entry));
+        const size_t pops = entry.parentInfo & 0xFFu;
+        depth++;
+        if (saved.size() <= depth)
+            saved.resize(depth + 1);
+        saved[depth] = current;
+        if (pops > depth)
+            return {};
+        depth -= pops;
+        current = saved[depth];
+        parents.push_back(current);
+        current = static_cast<int32_t>(i);
+    }
+    return parents;
+}
+
+constexpr uint8_t  kDruidGateDoorType = 30;
+constexpr uint32_t kDruidGateGrowSegment = 0x31D3EDC8;     // ends closed
+constexpr uint32_t kDruidGateWitherSegment = 0x36F05E31;   // ends gone
+constexpr int      kDruidGateWitherAnimation = 9;          // the recorded door animation number
+
+// When the gates began to wither at or before `t` (both open together), or < 0 while they stand.
+float DruidGateWitherStart(const std::vector<DoorEvent>& events, float t)
+{
+    float start = -1.0f;
+    for (const DoorEvent& ev : events)
+    {
+        if (ev.time > t)
+            break;
+        if (!ev.isState && ev.animation_type == kDruidGateWitherAnimation &&
+            (ev.object_id == 5733 || ev.object_id == 55597))
+            start = ev.time;
+    }
+    return start;
+}
+} // namespace
+
+void ReplayWindow::SetupDruidGate(int propIndex, const FFNA_ModelFile& modelFile, uint32_t modelFileHash,
+                                  const std::vector<Mesh>& meshes,
+                                  const std::vector<PerObjectCB>& perObjectCBs,
+                                  const std::vector<int>& meshIds,
+                                  const std::vector<std::vector<int>>& perMeshTexIds,
+                                  PixelShaderType pst)
+{
+    if (!m_datManager || !m_hashIndex || !m_mapRenderer)
+        return;
+
+    std::vector<int32_t> parents;
+    if (auto mit = m_hashIndex->find(static_cast<int>(modelFileHash)); mit != m_hashIndex->end() && !mit->second.empty())
+    {
+        const int mftIndex = mit->second.at(0);
+        if (uint8_t* fileData = m_datManager->read_file(mftIndex))
+        {
+            parents = Fa1ClientBoneParents(fileData, m_datManager->get_MFT()[mftIndex].uncompressedSize);
+            delete[] fileData;
+        }
+    }
+
+    auto& animProps = m_mapRenderer->GetAnimatedProps();
+    const size_t before = animProps.size();
+    SetupAnimatedProp(propIndex, modelFile, modelFileHash, meshes, perObjectCBs, meshIds, perMeshTexIds, pst,
+                      kDruidGateGrowSegment, 1, 0, {}, 0, 0, parents.empty() ? nullptr : &parents,
+                      /*ungroupedAsGroupZero*/ true, /*maxClipBones*/ 1024);
+    if (animProps.size() <= before)
+    {
+        RunLog::Line("doors: *** Druid's Isle gate 0x%X (prop %d) has no readable clip *** - left static",
+                     modelFileHash, propIndex);
+        return;
+    }
+
+    MapAnimatedProp& gate = animProps.back();
+    size_t grow = SIZE_MAX, wither = SIZE_MAX;
+    const auto& segs = gate.clip->animationSegments;
+    for (size_t s = 0; s < segs.size(); s++)
+    {
+        if (segs[s].hash == kDruidGateGrowSegment) grow = s;
+        if (segs[s].hash == kDruidGateWitherSegment) wither = s;
+    }
+    if (grow == SIZE_MAX || wither == SIZE_MAX || parents.size() != gate.clip->boneTracks.size())
+    {
+        // Not the file this was measured on: the static prop it was stays.
+        for (int mid : gate.staticMeshIds)
+            m_mapRenderer->GetMeshManager()->SetMeshShouldRender(mid, true);
+        animProps.pop_back();
+        RunLog::Line("doors: *** Druid's Isle gate 0x%X (prop %d): segments or bone parents missing *** - left static",
+                     modelFileHash, propIndex);
+        return;
+    }
+
+    gate.doorType = kDruidGateDoorType;
+    gate.closeSegmentIndex = grow;
+    gate.openSegmentIndex = wither;
+    gate.controller->SetUseMatrixStackSkinning(true);
+    gate.controller->SetLooping(false);
+    gate.controller->SetSegment(grow);
+    gate.controller->SetTime(static_cast<float>(segs[grow].endTime));
+    gate.controller->Pause();
+    m_doorAnimPropCount++;
+
+    RunLog::Line("doors: Druid's Isle gate 0x%X (prop %d) stands closed until it withers - %zu bones, %zu skinning "
+                 "matrices, door type %d",
+                 modelFileHash, propIndex, gate.clip->boneTracks.size(), gate.controller->GetBoneMatrices().size(),
+                 kDruidGateDoorType);
 }
 
 // ---------------------------------------------------------------------------
@@ -4222,6 +4374,29 @@ void ReplayWindow::UpdateDoorAnimations()
     {
         if (ap.doorType == 0)
             continue;
+
+        // Druid's Isle base gates (SetupDruidGate): the pose is read off the timeline, so it is right
+        // after any seek, at any speed, paused or playing. Closed = the end of the grow segment; from
+        // the wither event on, the wither segment at real speed, then held at its end (gone).
+        if (ap.doorType == kDruidGateDoorType)
+        {
+            const auto& segs = ap.clip->animationSegments;
+            if (ap.closeSegmentIndex >= segs.size() || ap.openSegmentIndex >= segs.size())
+                continue;
+            const float witherStart = DruidGateWitherStart(doorEvents, curTime);
+            const size_t seg = witherStart < 0.0f ? ap.closeSegmentIndex : ap.openSegmentIndex;
+            const auto& s = segs[seg];
+            const float span = static_cast<float>(s.endTime - s.startTime);
+            const float time = witherStart < 0.0f
+                ? static_cast<float>(s.endTime)
+                : static_cast<float>(s.startTime) + std::min((curTime - witherStart) * 100000.0f, span);
+            if (ap.controller->GetCurrentSegmentIndex() != seg)
+                ap.controller->SetSegment(seg);
+            if (ap.controller->GetTime() != time)
+                ap.controller->SetTime(time);
+            ap.controller->Pause();
+            continue;
+        }
 
         bool isOpen = m_doorTypeOpen[ap.doorType];
 

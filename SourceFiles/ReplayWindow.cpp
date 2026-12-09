@@ -3131,6 +3131,12 @@ void ReplayWindow::StepPlaceProps()
                     }
                 }
 
+                // Druid's Isle base gates (0x2CA7 south, 0x2CA1 north): vine walls that stand
+                // closed and wither open on the recorded door event (door type 30).
+                if (m_replayCtx.datMapId == 0x1F27A && (fileHash == 0x2CA7 || fileHash == 0x2CA1))
+                    SetupDruidGate(i, *modelFilePtr, fileHash, propMeshes, perObjectCBs, meshIds,
+                                   perMeshTexIds, pst);
+
                 // Warrior's Isle base gates (0x1F1EE). Submeshes 3 and 4 are the
                 // surrounding frame and stay put; the rest swings. They only ever
                 // open, so the closed pose is frame 0 of the open segment and there

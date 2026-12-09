@@ -1246,9 +1246,12 @@ public:
      *
      * @param data Pointer to chunk data (after chunk ID and size).
      * @param dataSize Size of the chunk data.
+     * @param maxBones Largest bone count accepted. 256 everywhere except the callers that opt in
+     *        to a bigger skeleton (the Druid's Isle base gates, ~345 bones).
      * @return Parsed animation clip, or nullopt on failure.
      */
-    static std::optional<Animation::AnimationClip> ParseFA1(const uint8_t* data, size_t dataSize)
+    static std::optional<Animation::AnimationClip> ParseFA1(const uint8_t* data, size_t dataSize,
+                                                            uint32_t maxBones = 256)
     {
         if (dataSize < sizeof(FA1Header))
         {
@@ -1276,7 +1279,7 @@ public:
         uint32_t actualBoneCount = header.bindPoseBoneCount;
 
         // Validate bone count
-        if (actualBoneCount == 0 || actualBoneCount > 256)
+        if (actualBoneCount == 0 || actualBoneCount > maxBones)
         {
             return std::nullopt;
         }
@@ -1762,10 +1765,11 @@ inline bool FindChunk(const uint8_t* data, size_t dataSize, uint32_t targetChunk
  *
  * @param fileData Complete FFNA file data.
  * @param fileSize File size in bytes.
+ * @param maxFA1Bones Largest FA1 / FA0 skeleton accepted (see ParseFA1); 256 unless a caller opts in.
  * @return Parsed animation clip, or nullopt on failure.
  */
 inline std::optional<Animation::AnimationClip> ParseAnimationFromFile(
-    const uint8_t* fileData, size_t fileSize)
+    const uint8_t* fileData, size_t fileSize, uint32_t maxFA1Bones = 256)
 {
     // Verify FFNA signature
     if (fileSize < 5 || fileData[0] != 'f' || fileData[1] != 'f' ||
@@ -1790,7 +1794,7 @@ inline std::optional<Animation::AnimationClip> ParseAnimationFromFile(
     // Try FA1 - uses 88-byte header
     if (FindChunk(fileData, fileSize, CHUNK_ID_FA1, chunkOffset, chunkSize))
     {
-        return BB9AnimationParser::ParseFA1(&fileData[chunkOffset], chunkSize);
+        return BB9AnimationParser::ParseFA1(&fileData[chunkOffset], chunkSize, maxFA1Bones);
     }
 
     // Note: FA6 is NOT an animation chunk - it's a file reference chunk (BBC equivalent)
@@ -1799,7 +1803,7 @@ inline std::optional<Animation::AnimationClip> ParseAnimationFromFile(
     // Try FA0 - uses 88-byte header
     if (FindChunk(fileData, fileSize, CHUNK_ID_FA0, chunkOffset, chunkSize))
     {
-        return BB9AnimationParser::ParseFA1(&fileData[chunkOffset], chunkSize);
+        return BB9AnimationParser::ParseFA1(&fileData[chunkOffset], chunkSize, maxFA1Bones);
     }
 
     return std::nullopt;

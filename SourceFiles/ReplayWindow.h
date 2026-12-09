@@ -468,7 +468,19 @@ private:
                            const std::vector<int32_t>* boneParents = nullptr,
                            // A vertex without a group field reads as group 0, as in the client
                            // (see SetupDoorHingeMirror).
-                           bool ungroupedAsGroupZero = false);
+                           bool ungroupedAsGroupZero = false,
+                           // The largest skeleton the clip parser accepts (ParseFA1). 256 unless a
+                           // prop opts in (SetupDruidGate).
+                           uint32_t maxClipBones = 256);
+
+    // Druid's Isle base gates (0x2CA7 / 0x2CA1): stand closed, wither open on the recorded
+    // door event (door type 30, posed by UpdateDoorAnimations). ReplayWindow_Props.cpp.
+    void SetupDruidGate(int propIndex, const FFNA_ModelFile& modelFile, uint32_t modelFileHash,
+                        const std::vector<Mesh>& meshes,
+                        const std::vector<PerObjectCB>& perObjectCBs,
+                        const std::vector<int>& meshIds,
+                        const std::vector<std::vector<int>>& perMeshTexIds,
+                        PixelShaderType pst);
 
     // Uncharted Isle double-gate setup. Locks the pillar/frame submesh (staticSubmesh)
     // static, animates the open segment (hash 0x303419C9), and drives the second leaf
