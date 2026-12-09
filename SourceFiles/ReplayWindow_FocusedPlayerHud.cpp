@@ -281,7 +281,12 @@ void ReplayWindow::DrawFocusHudWeaponSets(int agentId)
         ImTextureID offTex = wtr.offTex ? LoadWeaponTexture(dev, wtr.offTex) : nullptr;
 
         const bool isBundle = (ws.bundleType != BundleType::Unknown);
-        if (!isBundle)
+        if (isBundle)
+        {
+            if (ImTextureID icon = WeaponSetBundleIcon(dev, ws.bundleType, ard.teamId))
+                mainTex = icon;
+        }
+        else
         {
             const auto& equipment = m_replayCtx.stocData.equipment;
             if (const auto* mainItem = equipment.FindByAgentItemId(ws.mainId))

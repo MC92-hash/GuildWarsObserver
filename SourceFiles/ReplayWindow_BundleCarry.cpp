@@ -595,6 +595,23 @@ ImTextureID ReplayWindow::GiftOfBattleIcon(ID3D11Device* device) const
     return EquipmentIcons::Get(m_datManager, device, kGiftOfBattleModelFileId);
 }
 
+// The icon a bundle's weapon set shows, in the HUD strip, the player panel and the character panel.
+// Flags and repair kits have no inventory icon in Gw.dat (their item files are models only), so the
+// set draws the same art the party bars carry for them; the gift has its own icon.
+ImTextureID ReplayWindow::WeaponSetBundleIcon(ID3D11Device* device, BundleType type, int teamId) const
+{
+    switch (type)
+    {
+    case BundleType::Flag:
+        return LoadFlagIcon(device, Team::IsBlue(teamId) ? "Blue_flag_waving.svg.png"
+                                                         : "Red_flag_waving.svg.png");
+    case BundleType::RepairKit:    return LoadNPCIcon(device, "RepairKit.png");
+    case BundleType::VineSeed:     return LoadNPCIcon(device, "Vine Seed.png");
+    case BundleType::GiftOfBattle: return GiftOfBattleIcon(device);
+    default:                       return nullptr;
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // Render carried bundle items (repair kits, vine seeds) and capped indicators

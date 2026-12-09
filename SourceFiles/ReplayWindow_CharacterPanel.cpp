@@ -1447,12 +1447,16 @@ void ReplayWindow::DrawCharacterPanels()
     // A single item cell: the bevelled square the client draws every equipment slot in.
     auto drawCell = [&](ImDrawList* dl, ImVec2 tl, const Equipment::ItemDef* item,
                         const char* emptyLabel, const char* slotLabel,
-                        float backfilledFrom = -1.f) {
+                        float backfilledFrom = -1.f, ImTextureID iconOverride = nullptr) {
         const ImVec2 br(tl.x + kCellSize, tl.y + kCellSize);
         dl->AddRectFilled(tl, br, IM_COL32(18, 26, 24, 210), 2.f);
         dl->AddRect(tl, br, IM_COL32(118, 138, 128, 200), 2.f);
 
-        if (item)
+        if (iconOverride)
+        {
+            dl->AddImage(iconOverride, ImVec2(tl.x + 2.f, tl.y + 2.f), ImVec2(br.x - 2.f, br.y - 2.f));
+        }
+        else if (item)
         {
             if (ImTextureID skin = EquipmentIcons::Get(m_datManager, dev, item->iconFileId))
                 dl->AddImage(skin, ImVec2(tl.x + 2.f, tl.y + 2.f), ImVec2(br.x - 2.f, br.y - 2.f));
@@ -1902,11 +1906,17 @@ void ReplayWindow::DrawCharacterPanels()
                 if (i < setCount)
                 {
                     const auto& ws = m_hudWeaponSets.sets[i];
-                    const Equipment::ItemDef* main = equipment.FindByAgentItemId(ws.mainId);
+                    // A bundle is read at the moment its set was first seen: the server reuses
+                    // item ids, and the id's newest record can be a different bundle.
+                    const bool isBundle = (ws.bundleType != BundleType::Unknown);
+                    const Equipment::ItemDef* main = isBundle ? equipment.FindByAgentItemId(ws.mainId, ws.firstSeen)
+                                                              : equipment.FindByAgentItemId(ws.mainId);
                     const Equipment::ItemDef* off  = equipment.FindByAgentItemId(ws.offId);
+                    ImTextureID bundleIcon = (isBundle && ard)
+                        ? WeaponSetBundleIcon(dev, ws.bundleType, ard->teamId) : nullptr;
 
                     ImGui::PushID(1000 + i);
-                    drawCell(dl, ImVec2(mainX, cellY), main, "no weapon", "Main hand");
+                    drawCell(dl, ImVec2(mainX, cellY), main, "no weapon", "Main hand", -1.f, bundleIcon);
                     drawCell(dl, ImVec2(offX, cellY), off, "no offhand", "Off hand");
                     ImGui::PopID();
                 }

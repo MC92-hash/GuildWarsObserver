@@ -1206,6 +1206,7 @@ private:
     ImTextureID CarriedBundleIcon(ID3D11Device* device, int agentId) const;
     // [GIFT] The Gift of Battle's inventory icon, from Gw.dat.
     ImTextureID GiftOfBattleIcon(ID3D11Device* device) const;
+    ImTextureID WeaponSetBundleIcon(ID3D11Device* device, BundleType type, int teamId) const;
 
     // --- Agent incarnation routing (for recycled agent IDs) ---
     // Maps originalAgentId -> list of synthetic incarnation IDs
