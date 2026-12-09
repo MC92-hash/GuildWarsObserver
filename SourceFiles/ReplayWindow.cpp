@@ -886,11 +886,12 @@ ReplayWindow* ReplayWindow::Create(HINSTANCE hInstance, const MatchMeta& match,
         MatchBookmarks::Get().SetBookmarks(folderName, entries);
     };
 
-    if (!s_clipSelfTestPath.empty() || !s_tourShotDir.empty())
+    if (!s_clipSelfTestPath.empty() || !s_tourShotDir.empty() || !s_characterShotDir.empty())
     {
         // Off every monitor, visible and unfocused: the clip self-test needs a real view (the
         // tour's pictures a larger one, the size of a common laptop screen).
-        RECT r = {0, 0, s_tourShotDir.empty() ? 1280 : 1600, s_tourShotDir.empty() ? 720 : 900};
+        const bool large = !s_tourShotDir.empty() || !s_characterShotDir.empty();
+        RECT r = {0, 0, large ? 1600 : 1280, large ? 900 : 720};
         AdjustWindowRect(&r, GetWindowLong(rw->m_hwnd, GWL_STYLE), FALSE);
         SetWindowPos(rw->m_hwnd, HWND_BOTTOM, 20000, 20000, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
         ShowWindow(rw->m_hwnd, SW_SHOWNOACTIVATE);
@@ -7996,6 +7997,7 @@ void ReplayWindow::DrawImGuiOverlay()
     // The discovery tour over all of it (ui/DiscoveryTour.h).
     {
         ProcessTourShot();
+        ProcessCharacterShot();
         RegisterTourActions();
         tour::Host host;
         host.tour = tour::Tour::Replay;
