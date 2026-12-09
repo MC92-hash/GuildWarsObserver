@@ -10915,6 +10915,10 @@ void ReplayWindow::Clear()
 
 // LOSING THE DEVICE MEANS EVERY GPU OBJECT THIS WINDOW BUILT BELONGS TO A DEVICE THAT IS GONE.
 //
+// NOT CALLED SINCE 2026-12-09: DeviceResources::HandleDeviceLost no longer rebuilds or notifies, and
+// the program restarts after a loss (MapBrowser::StopAfterDeviceLoss). What follows describes the
+// in-place recovery this would be part of, and stays as the list of what that recovery needs.
+//
 // DeviceResources::HandleDeviceLost() does not repair the old device: it releases it and creates a
 // NEW one, with a new immediate context. Everything this window built - vertex, index and constant
 // buffers, textures, views - was created by the old device and stays bound to it.

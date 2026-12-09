@@ -6,6 +6,17 @@
 
 namespace DX
 {
+    // True once ANY graphics device of this process has been lost (HandleDeviceLost). A lost device
+    // is not recovered in place: the renderers keep raw pointers to the device that is gone, so
+    // MapBrowser stops drawing and restarts the program instead (MapBrowser::StopAfterDeviceLoss).
+    bool AnyDeviceLost() noexcept;
+
+    // Marks a loss that no Present noticed: a call failed with a device-removed code first.
+    void NoteDeviceLost() noexcept;
+
+    // True for the results a call returns once its device is gone.
+    bool IsDeviceLossResult(HRESULT hr) noexcept;
+
     // Provides an interface for an application that owns DeviceResources to be notified of the device being lost or created.
     interface IDeviceNotify
     {
@@ -125,9 +136,15 @@ namespace DX
         ID3D11DepthStencilView* GetReflectionDSV() const noexcept { return m_reflectionDepthStencilView.Get(); }
         const D3D11_VIEWPORT& GetReflectionViewport() const noexcept { return m_reflectionViewport; }
 
+        // The adapter the current device was created on, as its driver names it ("" before the first device).
+        const std::string&      GetAdapterName() const noexcept         { return m_adapterName; }
+
     private:
         void CreateFactory();
         void GetHardwareAdapter(IDXGIAdapter1** ppAdapter);
+
+        // The graphics chip of the device this object created, as its driver names it.
+        std::string                                         m_adapterName;
 
         // Direct3D objects.
         Microsoft::WRL::ComPtr<IDXGIFactory2>               m_dxgiFactory;

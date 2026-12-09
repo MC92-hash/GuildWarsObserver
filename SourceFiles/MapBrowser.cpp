@@ -1025,6 +1025,10 @@ void MapBrowser::Initialize(HWND window, int width, int height)
 // Executes the basic render loop.
 void MapBrowser::Tick()
 {
+    // A lost graphics device stops everything: not one more draw with objects of a dead device.
+    if (StopAfterDeviceLoss())
+        return;
+
     // Check if extraction is in progress; if so, don't skip frames
     bool is_extracting = !m_mft_indices_to_extract.empty() || !m_mft_indices_to_extract_textures.empty();
 
@@ -1039,6 +1043,9 @@ void MapBrowser::Tick()
     ProcessCloudDownloadResult();
     ProcessAttrBatch();
     TickReplayWindows();
+    // A replay window is where a loss is usually noticed (it presents most of the frames).
+    if (StopAfterDeviceLoss())
+        return;
 
     // Busy latch for the hourglass. Set here rather than during render so it
     // still holds when this window's frame is skipped (a focused replay window
@@ -3062,6 +3069,52 @@ void MapBrowser::TickReplayWindows()
         }
     }
 
+}
+
+// A LOST DEVICE ENDS THE RUN. Windows resets a graphics driver that stops responding, and every
+// device on that chip is lost with it - the Library's as well as every replay's. The old in-place
+// rebuild made a new device, but the map renderers, the mesh and texture managers and the interface
+// kept raw pointers to objects of the old one, so the next frames handed dead objects to a live
+// driver: one more freeze every few seconds, then a fault inside the driver (2026-12-08, the
+// character panel); and a rebuild started while the driver was still resetting found no graphics
+// chip at all (2026-12-09). DeviceResources no longer rebuilds: starting again is what makes one
+// driver reset cost one restart instead of a crash.
+bool MapBrowser::StopAfterDeviceLoss()
+{
+    if (!DX::AnyDeviceLost())
+        return false;
+    if (m_deviceLossHandled)
+        return true;
+    m_deviceLossHandled = true;
+
+    // A batch or hidden test run has nobody to tell and nothing to come back to: it just ends.
+    const bool restart = !m_attrBatch.active && !UrlProtocol::QuietTestInstance();
+    RunLog::Line("device: a graphics device was lost - drawing stops and the program %s",
+                 restart ? "restarts (the replay that was open is not reopened)"
+                         : "exits (batch or test instance)");
+
+    if (restart)
+    {
+        MessageBoxW(nullptr,
+                    L"Windows had to reset the graphics driver (the graphics card stopped responding), "
+                    L"so GW Observer lost its graphics device.\n\n"
+                    L"To avoid a crash, GW Observer will now restart. The match that was open will "
+                    L"need to be opened again.\n\n"
+                    L"If this keeps happening, please send the developers the file "
+                    L"PlayerVisuals.prev.log from %AppData%\\GWObserver.",
+                    L"GW Observer - graphics driver reset",
+                    MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND);
+    }
+    g_restartAfterDeviceLoss = restart;
+
+    // The Library window's WM_DESTROY saves the settings and posts the quit; the replay windows
+    // are not destroyed - wWinMain ends the process without its usual teardown, because releasing
+    // objects of a lost device is itself one of the places a driver faults.
+    if (HWND main = m_deviceResources ? m_deviceResources->GetWindow() : nullptr; main && IsWindow(main))
+        DestroyWindow(main);
+    else
+        PostQuitMessage(0);
+    return true;
 }
 
 void MapBrowser::NotifyReplayWindowsReplayCameraFovChanged()

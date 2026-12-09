@@ -113,6 +113,8 @@ public:
     {
     }
 
+    HRESULT get_result() const noexcept { return result; }
+
     const char* what() const noexcept override
     {
         static char s_str[64] = {};
