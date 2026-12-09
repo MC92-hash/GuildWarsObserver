@@ -19,6 +19,38 @@ using Microsoft::WRL::ComPtr;
 
 #pragma warning(disable : 4061)
 
+#include <atomic>
+
+namespace
+{
+// Set by the first loss in any window; never cleared (the program restarts).
+std::atomic<bool> g_anyDeviceLost{false};
+
+std::string AdapterNameUtf8(const DXGI_ADAPTER_DESC1& desc)
+{
+    char name[256] = {};
+    WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, name, static_cast<int>(sizeof(name)), nullptr,
+                        nullptr);
+    return name;
+}
+} // namespace
+
+bool DX::AnyDeviceLost() noexcept
+{
+    return g_anyDeviceLost.load(std::memory_order_relaxed);
+}
+
+void DX::NoteDeviceLost() noexcept
+{
+    g_anyDeviceLost.store(true, std::memory_order_relaxed);
+}
+
+bool DX::IsDeviceLossResult(HRESULT hr) noexcept
+{
+    return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET ||
+           hr == DXGI_ERROR_DEVICE_HUNG || hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+}
+
 namespace
 {
 #if defined(_DEBUG)
@@ -182,6 +214,23 @@ void DeviceResources::CreateDeviceResources()
                                &m_d3dFeatureLevel, // Returns feature level of device created.
                                context.GetAddressOf() // Returns the device immediate context.
         );
+
+        // WHICH GRAPHICS CHIP, in every configuration. A PC with two of them (a laptop, or a
+        // desktop whose processor has graphics of its own) can run a window on either, and a
+        // driver fault is only readable once the log says which driver it was.
+        DXGI_ADAPTER_DESC1 desc{};
+        if (SUCCEEDED(hr) && SUCCEEDED(adapter->GetDesc1(&desc)))
+        {
+            m_adapterName = AdapterNameUtf8(desc);
+            RunLog::Line("device: device 0x%p created on '%s' (vendor 0x%04X, device 0x%04X, %llu MB of"
+                         " its own memory, adapter id %08X:%08X), feature level %u_%u",
+                         static_cast<void*>(device.Get()), m_adapterName.c_str(), desc.VendorId,
+                         desc.DeviceId,
+                         static_cast<unsigned long long>(desc.DedicatedVideoMemory / (1024 * 1024)),
+                         static_cast<unsigned>(desc.AdapterLuid.HighPart), desc.AdapterLuid.LowPart,
+                         (static_cast<unsigned>(m_d3dFeatureLevel) >> 12) & 0xFu,
+                         (static_cast<unsigned>(m_d3dFeatureLevel) >> 8) & 0xFu);
+        }
     }
 #if defined(NDEBUG)
     else
@@ -408,16 +457,14 @@ void DeviceResources::CreateWindowSizeDependentResources()
             // very few states in which an ordinary, correct-looking call can fault inside the
             // display driver, so a log that does not mention it cannot explain such a fault.
             RunLog::Line("device: *** LOST while resizing the buffers *** result 0x%08X, reason"
-                         " 0x%08X - the device is being replaced",
+                         " 0x%08X - the program will restart",
                          static_cast<unsigned>(hr),
                          static_cast<unsigned>((hr == DXGI_ERROR_DEVICE_REMOVED)
                                                    ? m_d3dDevice->GetDeviceRemovedReason()
                                                    : hr));
-            // If the device was removed for any reason, a new device and swap chain will need to be created.
             HandleDeviceLost();
 
-            // Everything is set up now. Do not continue execution of this method. HandleDeviceLost will reenter this method
-            // and correctly set up the new device.
+            // The buffers stay as they were: the program stops drawing and restarts.
             return;
         }
         else
@@ -564,56 +611,25 @@ bool DeviceResources::WindowSizeChanged(int width, int height)
     return true;
 }
 
-// Recreate all device resources and set them back to the current state.
+// A LOST DEVICE IS NOT REBUILT. Every loss ends the run (MapBrowser::StopAfterDeviceLoss restarts
+// the program), so a rebuild here only added one more way to fail before that: on 2026-12-09 a
+// user's rebuild ran while the driver was still resetting, Windows listed no graphics chip, and
+// "No Direct3D hardware device found" escaped Present as a crash. The old objects are left as they
+// are - calls on a removed device fail without faulting, and releasing them is itself where a
+// driver faulted (2026-12-06 dump) - and wWinMain ends the process without its teardown.
 void DeviceResources::HandleDeviceLost()
 {
-    RunLog::Line("device: rebuilding after the loss - everything built against the old device is"
-                 " now stale");
+    g_anyDeviceLost.store(true, std::memory_order_relaxed);
 
-    if (m_deviceNotify)
-    {
-        m_deviceNotify->OnDeviceLost();
-    }
+    // Where the program was when the loss was NOTICED. The GPU runs behind the CPU, so the work
+    // that hung was handed over earlier - usually within the last frame or two - but this is still
+    // the frame it belonged to, and the log lines just above say what that frame first drew.
+    const std::string crumb = RunLog::Read();
+    RunLog::Line("device: the lost device 0x%p was on '%s'; the last step the program reported was %s",
+                 static_cast<void*>(m_d3dDevice.Get()), m_adapterName.c_str(),
+                 crumb.empty() ? "none yet" : crumb.c_str());
 
-    m_d3dDepthStencilView.Reset();
-    m_d3dRenderTargetView.Reset();
-    m_d3dPickingRenderTargetView.Reset();
-    m_d3dOffscreenDepthStencilView.Reset();
-    m_d3dOffscreenRenderTargetView.Reset();
-    m_renderTarget.Reset();
-    m_pickingRenderTarget.Reset();
-    m_pickingStagingTexture.Reset();
-    m_depthStencil.Reset();
-    m_offscreenDepthStencil.Reset();
-    m_offscreenNonMsaaTexture.Reset();
-    m_offscreenRenderTarget.Reset();
-    m_offscreenStagingTexture.Reset();
-    m_swapChain.Reset();
-    m_d3dContext.Reset();
-    m_d3dAnnotation.Reset();
-
-#ifdef _DEBUG
-    {
-        ComPtr<ID3D11Debug> d3dDebug;
-        if (SUCCEEDED(m_d3dDevice.As(&d3dDebug)))
-        {
-            d3dDebug->ReportLiveDeviceObjects(D3D11_RLDO_SUMMARY);
-        }
-    }
-#endif
-
-    m_d3dDevice.Reset();
-    m_dxgiFactory.Reset();
-
-    CreateDeviceResources();
-    CreateWindowSizeDependentResources();
-
-    if (m_deviceNotify)
-    {
-        m_deviceNotify->OnDeviceRestored();
-    }
-
-    RunLog::Line("device: rebuilt");
+    RunLog::Line("device: not rebuilding - the program stops drawing and ends after the loss");
 }
 
 // Present the contents of the swap chain to the screen.
@@ -655,7 +671,7 @@ void DeviceResources::Present()
         OutputDebugStringA(buff);
 #endif
         RunLog::Line("device: *** LOST while presenting *** result 0x%08X, reason 0x%08X - the"
-                     " device is being replaced",
+                     " program will restart",
                      static_cast<unsigned>(hr),
                      static_cast<unsigned>((hr == DXGI_ERROR_DEVICE_REMOVED)
                                                ? m_d3dDevice->GetDeviceRemovedReason()

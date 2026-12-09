@@ -547,6 +547,24 @@ static bool TryHeadlessCommandLine(LPWSTR lpCmdLine, int& exitCode)
     return true;
 }
 
+// AN ERROR AFTER A LOST GRAPHICS DEVICE IS PART OF THE LOSS, NOT A CRASH. A frame can throw once the
+// device is gone: a call fails with a device-removed result before any Present noticed the loss, or
+// something else breaks on the dead device. Such a frame ends the run the way a loss does - the
+// message, then a restart - instead of the crash dialog (2026-12-09 user dump: the old in-place
+// rebuild threw "No Direct3D hardware device found" while the driver was still resetting). True
+// when the error was handled that way.
+static bool EndFrameErrorAsDeviceLoss(const char* what, HRESULT hr)
+{
+    if (!DX::AnyDeviceLost() && !DX::IsDeviceLossResult(hr))
+        return false;
+    DX::NoteDeviceLost();
+    const std::string crumb = RunLog::Read();
+    RunLog::Line("device: a frame failed after the graphics device was lost (%s; the last step the"
+                 " program reported was %s) - ending the run as a device loss, not a crash",
+                 what != nullptr ? what : "no message", crumb.empty() ? "none yet" : crumb.c_str());
+    return g_map_browser && g_map_browser->StopAfterDeviceLoss();
+}
+
 int WINAPI wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _In_ LPWSTR lpCmdLine,
     _In_ int nCmdShow)
 {
@@ -831,15 +849,52 @@ int WINAPI wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, 
             {
                 g_map_browser->Tick();
             }
+            catch (const DX::com_exception& e)
+            {
+                if (!EndFrameErrorAsDeviceLoss(e.what(), e.get_result()))
+                    ReportFatalCppException(e.what());
+            }
             catch (const std::exception& e)
             {
-                ReportFatalCppException(e.what());
+                if (!EndFrameErrorAsDeviceLoss(e.what(), S_OK))
+                    ReportFatalCppException(e.what());
             }
             catch (...)
             {
-                ReportFatalCppException("Unknown exception type (not derived from std::exception).");
+                const char* what = "Unknown exception type (not derived from std::exception).";
+                if (!EndFrameErrorAsDeviceLoss(what, S_OK))
+                    ReportFatalCppException(what);
             }
         }
+    }
+
+    // AFTER A LOST GRAPHICS DEVICE (MapBrowser::StopAfterDeviceLoss): no teardown. Releasing the
+    // objects of a lost device is itself a place drivers fault (2026-12-06 dump: the NVIDIA driver,
+    // inside a release), and the settings were already saved by the Library window's WM_DESTROY.
+    // The last log line goes out BEFORE the new copy starts: its first line moves this log aside
+    // to PlayerVisuals.prev.log, which is the file that tells what happened.
+    if (DX::AnyDeviceLost())
+    {
+        RunLog::Line("device: ending this run without the usual teardown%s",
+                     g_restartAfterDeviceLoss ? " and starting a fresh copy" : "");
+        if (g_restartAfterDeviceLoss)
+        {
+            wchar_t exePath[MAX_PATH] = {};
+            if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) != 0)
+            {
+                std::wstring cmd = L"\"" + std::wstring(exePath) + L"\"";
+                const std::wstring dir = std::filesystem::path(exePath).parent_path().wstring();
+                STARTUPINFOW si = { sizeof(si) };
+                PROCESS_INFORMATION pi = {};
+                if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(),
+                                   &si, &pi))
+                {
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                }
+            }
+        }
+        TerminateProcess(GetCurrentProcess(), 0);
     }
 
     g_map_browser.reset();

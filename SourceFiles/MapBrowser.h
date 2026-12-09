@@ -45,6 +45,12 @@ public:
     // Basic MapBrowser loop
     void Tick();
 
+    // After a graphics device was lost anywhere in the process: tell the user once, close the
+    // Library window (which saves the settings and quits the loop) and draw nothing more. True
+    // when the frame must stop here. wWinMain then restarts the program (g_restartAfterDeviceLoss).
+    // Also called by wWinMain when an error escapes a frame after a loss.
+    bool StopAfterDeviceLoss();
+
     // Applies persisted replay camera FOV to every open ReplayWindow (Settings / Preferences).
     static void NotifyReplayWindowsReplayCameraFovChanged();
 
@@ -198,5 +204,11 @@ private:
     void ProcessAttrBatch();
     void TickReplayWindows();
 
+    bool m_deviceLossHandled = false;
+
     static MapBrowser* s_activeInstance;
 };
+
+// Set by MapBrowser::StopAfterDeviceLoss when wWinMain should start a fresh copy of the program
+// once the loop has ended.
+inline bool g_restartAfterDeviceLoss = false;
