@@ -106,6 +106,86 @@ float4 PSMain(VS_OUT i) : SV_Target
 
 static constexpr int kAgentModelBatchSize = 2;
 
+// The facing of an agent at time t, between snapshot idx (the last one at or before t) and the next,
+// on the shortest arc.
+//
+// A recording holds the angle the client drew, sampled every 100 ms, and the client eases every turn
+// itself (Gw.exe 0x7E9EE0: max(5 rad/s, 6.3662 x the angle left), no overshoot). Taking the last
+// snapshot turned a standing caster in steps of ~12 degrees ten times a second while its cast
+// animation ran at full rate. A plain blend between the two snapshots fixed that but softened both
+// ends of every turn: a turn begins somewhere INSIDE a sampling period, at full speed, and the blend
+// spread that first partial step over the whole period, so a click turn started early and slowly
+// like a keyboard turn. So the first and the last step of a turn are shaped by their neighbours:
+//   - the angle was still before: it holds, then turns at the speed of the step that follows and
+//     lands on the snapshot (or, when nothing follows, in the time the client's law takes);
+//   - the angle is still after: it keeps the speed of the step before and stops early;
+//   - in the middle of a turn: a straight blend.
+// The recorder writes a line only when something changed, so across a longer gap the angle held
+// until the last sampling period before the newer line. It keeps no state between frames.
+// everyTick: the live sim writes every tick it turns and blends across the whole span.
+static float InterpolatedFacing(const std::vector<AgentSnapshot>& snaps, int idx, float t, bool everyTick)
+{
+    auto wrap = [](float a) {
+        while (a > XM_PI) a -= XM_2PI;
+        while (a < -XM_PI) a += XM_2PI;
+        return a;
+    };
+    const int count = static_cast<int>(snaps.size());
+    const AgentSnapshot& r0 = snaps[idx];
+    if (idx + 1 >= count) return r0.rotation;
+    const AgentSnapshot& r1 = snaps[idx + 1];
+    const float d = wrap(r1.rotation - r0.rotation);
+
+    if (everyTick) {
+        const float span = r1.time - r0.time;
+        if (span <= 1e-4f) return r0.rotation;
+        return r0.rotation + d * std::clamp((t - r0.time) / span, 0.f, 1.f);
+    }
+
+    constexpr float kSamplePeriod = 0.1f;    // the recorder's snapshot interval
+    constexpr float kHeldGap = 0.15f;        // no line for longer than this: nothing changed meanwhile
+    constexpr float kSameAngle = 0.002f;     // the file keeps three decimals
+    constexpr float kMinTurnSpeed = 5.f;     // rad/s, the client's floor
+    constexpr float kTurnGain = 6.3662f;     // rad/s per rad left to turn
+
+    float start = std::max(r0.time, r1.time - kSamplePeriod);
+    float end = r1.time;
+    const float span = end - start;
+    const float size = std::fabs(d);
+    if (span <= 1e-4f || size < kSameAngle) return r0.rotation;
+
+    const AgentSnapshot* before = idx > 0 ? &snaps[idx - 1] : nullptr;
+    const AgentSnapshot* after = idx + 2 < count ? &snaps[idx + 2] : nullptr;
+    const bool stillBefore = r1.time - r0.time > kHeldGap ||
+        (before && std::fabs(wrap(r0.rotation - before->rotation)) < kSameAngle);
+    const bool stillAfter = after && (after->time - r1.time > kHeldGap ||
+        std::fabs(wrap(after->rotation - r1.rotation)) < kSameAngle);
+
+    // The speed of a neighbouring step in the direction of this one, 0 when it says nothing (the
+    // angle held across it, or it turns the other way).
+    auto stepSpeed = [&](const AgentSnapshot& a, const AgentSnapshot& b) {
+        const float gap = b.time - a.time;
+        if (gap <= 1e-4f || gap > kHeldGap) return 0.f;
+        const float speed = wrap(b.rotation - a.rotation) / gap;
+        return d > 0.f ? speed : -speed;
+    };
+    // No turn of this size is quicker than the client's law at its fastest.
+    const float quickest = std::min(size / std::max(kMinTurnSpeed, kTurnGain * size), span);
+
+    if (stillBefore) {
+        const float speed = (after && !stillAfter) ? stepSpeed(r1, *after) : 0.f;
+        // Alone between two still angles: the whole turn, in the time the client's law takes.
+        const float knee = kMinTurnSpeed / kTurnGain;
+        const float whole = size <= knee ? size / kMinTurnSpeed
+                                         : std::log(size / knee) / kTurnGain + knee / kMinTurnSpeed;
+        start = end - std::clamp(speed > 0.f ? size / speed : whole, quickest, span);
+    } else if (stillAfter) {
+        const float speed = before ? stepSpeed(*before, r0) : 0.f;
+        if (speed > 0.f) end = start + std::clamp(size / speed, quickest, span);
+    }
+    return r0.rotation + d * std::clamp((t - start) / (end - start), 0.f, 1.f);
+}
+
 // Gw.exe 0x7F9D70: which of the eight movement directions a velocity is, against the facing (the
 // cos and sin of the agent's rotation). 0 = forward, 4 = back, 1-3 on one side and 7-5 on the
 // other, in the order of the client's movement tables (g_movementTables is a copy of them).
@@ -1936,22 +2016,8 @@ void ReplayWindow::DrawAgentModels()
         }
         ard.currentLOD = 2;
 
-        // Get rotation from nearest snapshot
-        float rotRad = ard.snapshots[snapIdx].rotation;
-        // Live mode only: the sim turns bodies smoothly (casts, turn keys) and writes every tick it
-        // turns, so the facing is interpolated between the two snapshots, on the shortest arc.
-        if (m_liveMode && snapIdx + 1 < static_cast<int>(ard.snapshots.size())) {
-            const AgentSnapshot& r0 = ard.snapshots[snapIdx];
-            const AgentSnapshot& r1 = ard.snapshots[snapIdx + 1];
-            const float span = r1.time - r0.time;
-            if (span > 1e-4f) {
-                const float k = std::clamp((m_debugTimeline - r0.time) / span, 0.f, 1.f);
-                float d = r1.rotation - r0.rotation;
-                while (d > XM_PI) d -= XM_2PI;
-                while (d < -XM_PI) d += XM_2PI;
-                rotRad = r0.rotation + d * k;
-            }
-        }
+        // The facing, between the two snapshots around this moment (see InterpolatedFacing).
+        const float rotRad = InterpolatedFacing(ard.snapshots, snapIdx, m_debugTimeline, m_liveMode);
 
         // Scale: FFNA models are already in game units; only apply the GW NPC adjustment
         auto hashIt = m_agentFileHashCache.find(slotKey);
