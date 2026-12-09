@@ -70,25 +70,6 @@ struct MapAnimatedProp
     XMFLOAT3 hingeRightPivot{ 0,0,0 };
     float    hingeMaxAngle = 0.f;   // radians; left = +angle, right = -angle
 
-    // --- Procedural grow (Druid's Isle vine bridges). The .dat clip does NOT deform the
-    // visible mesh (all its motion is in unused particle bones), and the geometry is
-    // already a full-length static bridge. So we synthesize the "grow forward" by scaling
-    // the whole mesh along its length axis (growAxis) from a near-end anchor (growAnchor):
-    // at growProgress 0 the bridge is collapsed to the anchor, at 1 it is full length.
-    // Per-bone arch: each bone gets a vertical (Y) offset following a sine curve based on
-    // its normalized position along the bridge, giving a realistic arch shape.
-    bool     proceduralGrow = false;
-    XMFLOAT3 growAnchor{ 0,0,0 };   // model-space near end (grow origin)
-    int      growAxis = 0;          // 0 = X, 1 = Y, 2 = Z (length axis in model space)
-    float    growProgress = 0.f;
-    float    growDuration = 1.5f;
-    // Final length as a fraction of the asset's natural span. Applied on top of
-    // growProgress and about the same anchor, so trimming length only pulls the far
-    // end back toward the anchored (cliff) end and leaves the start position alone.
-    float    growLengthScale = 1.f;
-    float    growArchHeight = 0.f;  // peak Y displacement at bridge center (model-space)
-    std::vector<float> growBoneNormPos; // per-bone normalized position [0,1] along length
-
     std::vector<bool> submeshVisibility;
 
     bool IsSubmeshVisible(size_t idx) const {
@@ -1262,46 +1243,7 @@ public:
 
             const auto& srcMatrices = ap.controller->GetBoneMatrices();
 
-            if (ap.proceduralGrow)
-            {
-                float p = std::clamp(ap.growProgress, 0.0f, 1.0f);
-                float s = p * ap.growLengthScale;
-                float sx = (ap.growAxis == 0) ? s : 1.0f;
-                float sy = (ap.growAxis == 1) ? s : 1.0f;
-                float sz = (ap.growAxis == 2) ? s : 1.0f;
-                const XMFLOAT3& a = ap.growAnchor;
-                XMMATRIX baseS = XMMatrixTranslation(-a.x, -a.y, -a.z)
-                               * XMMatrixScaling(sx, sy, sz)
-                               * XMMatrixTranslation(a.x, a.y, a.z);
-                size_t n = std::max<size_t>(srcMatrices.size(), 1);
-                std::vector<XMFLOAT4X4> mats(n);
-                bool perBone = !ap.growBoneNormPos.empty();
-                for (size_t b = 0; b < n; b++)
-                {
-                    if (perBone && b < ap.growBoneNormPos.size())
-                    {
-                        float t = ap.growBoneNormPos[b];
-                        if (t < 0.0f)
-                        {
-                            // Excluded from the grow (detached decoration): hold bind pose.
-                            XMStoreFloat4x4(&mats[b], XMMatrixIdentity());
-                            continue;
-                        }
-                        float archY = ap.growArchHeight * sinf(3.14159265f * t) * p;
-                        XMStoreFloat4x4(&mats[b], baseS * XMMatrixTranslation(0.0f, archY, 0.0f));
-                    }
-                    else
-                    {
-                        XMStoreFloat4x4(&mats[b], baseS);
-                    }
-                }
-                for (auto& mesh : ap.meshes)
-                {
-                    if (mesh)
-                        mesh->UpdateBoneMatrices(m_deviceContext, mats);
-                }
-            }
-            else if (ap.proceduralHinge)
+            if (ap.proceduralHinge)
             {
                 // Swing angle from the door's open progress (0 closed -> 1 open).
                 float nt = ap.controller->GetNormalizedTime();
@@ -2028,7 +1970,7 @@ public:
         bool any = false;
         for (const auto& ap : m_animated_props)
         {
-            if (!ap.active || (ap.proceduralGrow && ap.growProgress <= 0.0f))
+            if (!ap.active)
                 continue;
             for (size_t i = 0; i < ap.meshes.size() && !any; i++)
                 any = ap.meshes[i] && ap.IsSubmeshVisible(i) && IsAnimatedPropGlow(ap, i);
@@ -2081,12 +2023,6 @@ private:
         for (const auto& ap : m_animated_props)
         {
             if (!ap.active)
-                continue;
-
-            // A grow prop that has not started growing is not there yet. The asset is a
-            // full-length bridge and growProgress only scales it, so at 0 there is nothing
-            // to draw: skip the prop instead of submitting a zero-length one.
-            if (ap.proceduralGrow && ap.growProgress <= 0.0f)
                 continue;
 
             bool anyHere = false;
