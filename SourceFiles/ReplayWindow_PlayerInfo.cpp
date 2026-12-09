@@ -109,9 +109,26 @@ void ReplayWindow::BuildWeaponSets(int agentId, PlayerWeaponSets& out) const
     };
     std::vector<KeyInfo> candidates;
 
+    // A bundle's item record names what it is by its model file. The carry timeline is asked
+    // first; this answers the snapshots it leaves out (a carry that starts a moment after the
+    // item shows in the hands), which otherwise fell through as plain weapons with no icon.
+    const auto& equipment = m_replayCtx.stocData.equipment;
+    auto bundleFromItem = [&](uint16_t itemId, float time) -> BundleType {
+        const Equipment::ItemDef* item = equipment.loaded ? equipment.FindByAgentItemId(itemId, time) : nullptr;
+        if (!item) return BundleType::Unknown;
+        switch (item->modelFileId)
+        {
+        case 94192:                    return BundleType::Flag;
+        case 31976:                    return BundleType::RepairKit;
+        case kGiftOfBattleModelFileId: return BundleType::GiftOfBattle;
+        default:                       return BundleType::Unknown;
+        }
+    };
+
     uint16_t prevMain = 0xFFFF, prevOff = 0xFFFF;
     int consecCount = 0;
     bool flagSeen = false;
+    bool giftSeen = false;
 
     for (size_t si = 0; si < snaps.size(); si++)
     {
@@ -132,14 +149,23 @@ void ReplayWindow::BuildWeaponSets(int agentId, PlayerWeaponSets& out) const
         BundleType thisBundleType = BundleType::Unknown;
         bool isBundle = (s.weapon_type == 0 && s.weapon_item_type == 46);
         if (isBundle)
+        {
             thisBundleType = GetPlayerBundleType(agentId, s.time);
+            if (thisBundleType == BundleType::Unknown)
+                thisBundleType = bundleFromItem(s.weapon_item_id, s.time);
+        }
 
-        // Deduplicate flags: only one flag entry allowed
+        // One entry for flags and one for gifts, however many were picked up: each pickup is a
+        // new item, but it is the same thing in the hands.
         if (isBundle && thisBundleType == BundleType::Flag && flagSeen) continue;
+        if (isBundle && thisBundleType == BundleType::GiftOfBattle && giftSeen) continue;
 
+        // The bundle type is part of the key: the server reuses item ids, so a gift and a later
+        // flag can carry the same one.
         bool found = false;
         for (auto& c : candidates) {
-            if (c.mainId == s.weapon_item_id && c.offId == s.offhand_item_id) {
+            if (c.mainId == s.weapon_item_id && c.offId == s.offhand_item_id &&
+                c.bundleType == thisBundleType) {
                 if (consecCount > c.maxConsec) c.maxConsec = consecCount;
                 found = true;
                 break;
@@ -147,6 +173,7 @@ void ReplayWindow::BuildWeaponSets(int agentId, PlayerWeaponSets& out) const
         }
         if (!found) {
             if (isBundle && thisBundleType == BundleType::Flag) flagSeen = true;
+            if (isBundle && thisBundleType == BundleType::GiftOfBattle) giftSeen = true;
             KeyInfo ki;
             ki.mainId      = s.weapon_item_id;
             ki.offId       = s.offhand_item_id;
@@ -1745,7 +1772,12 @@ void ReplayWindow::DrawPlayerInfoPanel()
 
             // Prefer the item's real skin from Gw.dat; the category icons above stay as the
             // fallback for bundles, unresolved slots and anything the dat has no image for.
-            if (!isBundle)
+            if (isBundle)
+            {
+                if (ImTextureID icon = WeaponSetBundleIcon(dev, ws.bundleType, ard.teamId))
+                    mainTex = icon;
+            }
+            else
             {
                 const auto& equipment = m_replayCtx.stocData.equipment;
                 if (const auto* mainItem = equipment.FindByAgentItemId(ws.mainId))
