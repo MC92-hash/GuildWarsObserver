@@ -9,6 +9,14 @@ TextureCache& GetTextureCache()
     return g_textureCache;
 }
 
+std::string TextureCache::PathOf(ImTextureID texture) const
+{
+    for (const auto& [path, srv] : m_cache)
+        if ((ImTextureID)srv.Get() == texture)
+            return path;
+    return {};
+}
+
 void TextureCache::Init(ID3D11Device* device)
 {
     m_device = device;

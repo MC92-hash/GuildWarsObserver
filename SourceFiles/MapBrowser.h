@@ -206,6 +206,14 @@ private:
 
     bool m_deviceLossHandled = false;
 
+    // Every 10 s, the process's use of the graphics chip's memory into the run log: a line when it
+    // moved by 32 MB or a minute has passed, and one more at a device loss.
+    void LogVideoMemory(bool atLoss);
+    std::chrono::steady_clock::time_point m_vramNextSample{};
+    std::chrono::steady_clock::time_point m_vramLastLine{};
+    UINT64 m_vramLastLogged = 0;
+    UINT64 m_vramPeak = 0;
+
     static MapBrowser* s_activeInstance;
 };
 

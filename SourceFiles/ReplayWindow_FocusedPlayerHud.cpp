@@ -1909,8 +1909,11 @@ void ReplayWindow::DrawFocusHudEnergyBar(const AgentReplayData& ard, ImVec2 b0, 
 // right-aligned (value, then the game's glyph), then one paragraph -- "<Type>." + the description
 // with every "A...B" answered at this player's solved rank, in green, + "(Attrib: <attribute>)".
 // The replay state (what disabled it, how long it is still out) follows under a rule, muted.
+// `rankNote` adds the line that explains the green numbers for a caller with no slot state (the
+// character panel); with a slot state it is always there.
 // ---------------------------------------------------------------------------
-void ReplayWindow::DrawGameSkillTooltip(int skillId, int agentId, const SkillCooldownState* cd, float usedAt)
+void ReplayWindow::DrawGameSkillTooltip(int skillId, int agentId, const SkillCooldownState* cd, float usedAt,
+                                        bool rankNote)
 {
     const SkillInfo* si = m_skillView.Get(skillId);
     if (!si) return;
@@ -2055,11 +2058,11 @@ void ReplayWindow::DrawGameSkillTooltip(int skillId, int agentId, const SkillCoo
             ImGui::TextUnformatted(state.c_str());
             ImGui::PopStyleColor();
         }
-        if (rank) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
-            ImGui::Text("Green: this player's %s, read off the match.", rankName);
-            ImGui::PopStyleColor();
-        }
+    }
+    if (rank && (cd || rankNote)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kMuted));
+        ImGui::Text("Green: this player's %s, read off the match.", rankName);
+        ImGui::PopStyleColor();
     }
 
     ImGui::EndTooltip();

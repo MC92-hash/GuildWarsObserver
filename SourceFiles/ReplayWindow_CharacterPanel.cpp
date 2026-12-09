@@ -355,8 +355,11 @@ namespace
     // device, and a view made there draws as nothing here.
     //
     // A PvP split has no file of its own because it wears the icon of the skill it was split
-    // from, and only the PvE row carries the link, so the way back is an index built once.
-    ImTextureID SkillIcon(ID3D11Device* device, int skillId, const SkillDatabaseView& skills)
+    // from, and only the PvE row carries the link. The way back is read from the database's
+    // undated rows: a balance patch can merge a split back (the August 2026 update did so for
+    // Dash, Shield Guardian and others), so a later match's dated view no longer links the two
+    // halves while its recording still names the PvP id.
+    ImTextureID SkillIcon(ID3D11Device* device, int skillId)
     {
         if (skillId <= 0) return nullptr;
 
@@ -364,14 +367,7 @@ namespace
         if (root.empty()) return nullptr;
         const auto folder = root / "skills";
 
-        static std::unordered_map<int, int> pvpToBase;
-        if (pvpToBase.empty())
-            skills.ForEachSkill([](const SkillInfo& si) {
-                if (si.pvp_split && si.split_id > 0) pvpToBase[si.split_id] = si.id;
-            });
-
-        auto back = pvpToBase.find(skillId);
-        const int candidates[2] = { skillId, back == pvpToBase.end() ? skillId : back->second };
+        const int candidates[2] = { skillId, GetSkillDatabase().ResolveBaseSkillId(skillId) };
         for (int k = 0; k < 2; ++k)
         {
             if (k == 1 && candidates[1] == candidates[0]) break;
@@ -798,104 +794,6 @@ namespace
     // The quantity a reading turned on, in the green the panel uses for a measured number.
     const ImVec4 kReadingGreen = ImVec4(136 / 255.f, 255 / 255.f, 136 / 255.f, 1.f);
 
-    // ── The skill card ──────────────────────────────────────────────────────────────────────
-    //
-    // The same face the library page puts on a skill - icon, type, the cost glyphs, the
-    // description - plus one thing the library cannot do. This panel knows what the caster's
-    // attribute was, so every "5...50" in the text is answered with the number he actually played
-    // it at, in green. A rank the tool could only bound reads as a range, because that is what it
-    // is, and a skill on an attribute that was never solved keeps the game's own wording.
-    constexpr float kSkillCardWidth = 340.f;
-
-    ImTextureID CostIcon(ID3D11Device* dev, const char* file)
-    {
-        const auto root = TexturesDir();
-        return root.empty() ? nullptr
-                            : ArtFromPath(dev, root / "Game_UI" / "Skill Description" / file);
-    }
-
-    void CostItem(ID3D11Device* dev, const char* file, const std::string& value, bool& any)
-    {
-        if (any) ImGui::SameLine(0.f, 10.f);
-        if (ImTextureID tex = CostIcon(dev, file))
-        {
-            ImGui::Image(tex, ImVec2(16.f, 16.f));
-            ImGui::SameLine(0.f, 3.f);
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 1.f);
-        }
-        ImGui::TextUnformatted(value.c_str());
-        any = true;
-    }
-
-    // Quarters of a second, said exactly - the same rule the rest of the app prints times by.
-    std::string TimeText(float seconds)
-    {
-        char buf[32];
-        std::snprintf(buf, sizeof(buf), SkillTimeFormat(seconds), seconds);
-        return buf;
-    }
-
-    void DrawSkillCard(ID3D11Device* dev, const SkillInfo& si, const SkillDatabaseView& skills,
-                       const AttributeModel::PlayerBuild* build, const ImVec4& muted)
-    {
-        ImGui::BeginTooltip();
-
-        constexpr float kIconH = 40.f;
-        if (ImTextureID icon = SkillIcon(dev, si.id, skills)) ImGui::Image(icon, ImVec2(kIconH, kIconH));
-        else                                                  ImGui::Dummy(ImVec2(kIconH, kIconH));
-        ImGui::SameLine(0.f, 8.f);
-
-        ImGui::BeginGroup();
-        if (GuiGlobalConstants::boldFont) ImGui::PushFont(GuiGlobalConstants::boldFont);
-        if (si.is_elite) ImGui::TextColored(ImVec4(1.f, 0.85f, 0.30f, 1.f), "[Elite] %s", si.name.c_str());
-        else             ImGui::TextColored(ImVec4(1.f, 1.f, 1.f, 1.f), "%s", si.name.c_str());
-        if (GuiGlobalConstants::boldFont) ImGui::PopFont();
-
-        const char* typeName = SkillDatabase::GetTypeName(si.type);
-        const char* attrName = SkillDatabase::GetAttributeName(si.attribute);
-        if (attrName && attrName[0]) ImGui::TextColored(muted, "%s  (%s)", typeName, attrName);
-        else                         ImGui::TextColored(muted, "%s", typeName);
-        ImGui::EndGroup();
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        // Cost, cast and recharge, in the game's own glyphs.
-        {
-            bool any = false;
-            if (si.energy > 0)     CostItem(dev, "energy.png",     std::to_string(si.energy), any);
-            if (si.adrenaline > 0) CostItem(dev, "adrenaline.png", std::to_string(si.adrenaline), any);
-            if (si.sacrifice > 0)  CostItem(dev, "sacrifice.png",  std::format("{}%", si.sacrifice), any);
-            if (si.overcast > 0)   CostItem(dev, "overcast.png",   std::to_string(si.overcast), any);
-            if (si.upkeep < 0)     CostItem(dev, "upkeep.png",     std::to_string(-si.upkeep), any);
-            if (si.activation > 0) CostItem(dev, "activation.png", TimeText(si.activation), any);
-            if (si.recharge > 0)   CostItem(dev, "recharge.png",   TimeText(si.recharge), any);
-            if (any) ImGui::Spacing();
-        }
-
-        // The rank this player was read at, if his solve covers the attribute the skill scales on.
-        const AttributeModel::AttributeRange* rank = nullptr;
-        if (build) rank = AttributeModel::SolvedRange(build, si.attribute);
-
-        const std::vector<SkillTextRun> runs =
-            BuildSkillTextRuns(si, rank, ImGui::GetColorU32(ImVec4(0.85f, 0.82f, 0.75f, 1.f)),
-                          ImGui::GetColorU32(kReadingGreen));
-
-        const ImVec2 at = ImGui::GetCursorScreenPos();
-        const ImVec2 size = DrawSkillTextRuns(ImGui::GetWindowDrawList(), at, kSkillCardWidth, runs);
-        ImGui::Dummy(ImVec2(kSkillCardWidth, size.y));
-
-        if (rank)
-        {
-            ImGui::Spacing();
-            ImGui::TextColored(muted, "Green is this player's own %s, read off the match.",
-                               SkillDatabase::GetAttributeName(si.attribute));
-        }
-
-        ImGui::EndTooltip();
-    }
-
     // Which of a skill's scales the reading came off, so the table under it is the right table.
     bool ScaleForGenre(const SkillInfo& si, AttributeModel::Genre genre, float& v0, float& v15)
     {
@@ -1074,7 +972,7 @@ namespace
         const SkillInfo* si = ev.skillId > 0 ? skills.Get(ev.skillId) : nullptr;
 
         const float iconH = ImGui::GetTextLineHeight() * 1.35f;
-        if (ImTextureID icon = SkillIcon(dev, ev.skillId, skills))
+        if (ImTextureID icon = SkillIcon(dev, ev.skillId))
             ImGui::Image(icon, ImVec2(iconH, iconH));
         else
             ImGui::Dummy(ImVec2(iconH, iconH));
@@ -1847,7 +1745,7 @@ void ReplayWindow::DrawCharacterPanels()
                 const int sid = (i < (int)bar.size()) ? bar[i] : 0;
                 const SkillInfo* si = (sid > 0) ? m_skillView.Get(sid) : nullptr;
 
-                if (ImTextureID icon = SkillIcon(dev, sid, m_skillView))
+                if (ImTextureID icon = SkillIcon(dev, sid))
                     dl->AddImage(icon, ImVec2(tl.x + 2.f, tl.y + 2.f),
                                  ImVec2(br.x - 2.f, br.y - 2.f));
                 else if (!si)
@@ -1864,7 +1762,7 @@ void ReplayWindow::DrawCharacterPanels()
                 if (ImGui::IsItemHovered())
                 {
                     dl->AddRect(tl, br, IM_COL32(255, 215, 100, 200), 2.f, 0, 1.6f);
-                    if (si) DrawSkillCard(dev, *si, m_skillView, build, muted);
+                    if (si) DrawGameSkillTooltip(sid, ard->agent_id, nullptr, -1.f, true);
                     else    ImGui::SetTooltip("This player was never seen using an eighth skill.");
                 }
                 ImGui::PopID();

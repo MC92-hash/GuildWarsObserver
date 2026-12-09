@@ -19,6 +19,14 @@
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
+struct ID3D11ShaderResourceView;
+
+// GW Observer: every window has its own device, and a texture made by another window's device is
+// not drawn - binding it is undefined behaviour, and a driver may remove the device for it. The
+// application is told through this hook (null = skipped silently).
+typedef void (*ImGui_ImplDX11_ForeignTextureFn)(ID3D11ShaderResourceView* texture, const ImDrawList* list,
+                                                const ImDrawCmd* cmd);
+extern ImGui_ImplDX11_ForeignTextureFn ImGui_ImplDX11_OnForeignTexture;
 
 IMGUI_IMPL_API bool     ImGui_ImplDX11_Init(ID3D11Device* device, ID3D11DeviceContext* device_context);
 IMGUI_IMPL_API void     ImGui_ImplDX11_Shutdown();

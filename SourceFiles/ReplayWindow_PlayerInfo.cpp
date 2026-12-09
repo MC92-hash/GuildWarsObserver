@@ -824,7 +824,9 @@ void ReplayWindow::DrawPlayerInfoPanel()
         if (skillTex) { ImGui::Image(skillTex, ImVec2(40, 40)); ImGui::SameLine(); }
 
         ImGui::BeginGroup();
-        if (GuiGlobalConstants::boldFont) ImGui::PushFont(GuiGlobalConstants::boldFont);
+        // The window's own bold face: GuiGlobalConstants::boldFont is in the Library's font atlas,
+        // a texture of another graphics device, and drawing it here removes this window's device.
+        if (m_latoBold) ImGui::PushFont(m_latoBold);
         if (si->is_elite)
         {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 0.85f, 0.3f, 1.f));
@@ -835,7 +837,7 @@ void ReplayWindow::DrawPlayerInfoPanel()
         {
             ImGui::TextColored(ImVec4(1, 1, 1, 1), "%s", si->name.c_str());
         }
-        if (GuiGlobalConstants::boldFont) ImGui::PopFont();
+        if (m_latoBold) ImGui::PopFont();
 
         const char* typeName = SkillDatabase::GetTypeName(si->type);
         const char* attrName = SkillDatabase::GetAttributeName(si->attribute);

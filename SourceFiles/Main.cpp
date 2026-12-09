@@ -563,10 +563,48 @@ static bool EndFrameErrorAsDeviceLoss(const char* what, HRESULT hr)
     return g_map_browser && g_map_browser->StopAfterDeviceLoss();
 }
 
+// A TEXTURE OF ANOTHER WINDOW'S DEVICE IS NOT DRAWN (imgui_impl_dx11.cpp). Every window has its own
+// graphics device, and the Library's texture cache belongs to the Library's. A replay window that
+// draws one of its textures hands the driver an object of another device - undefined behaviour,
+// and on 2026-12-09 the cause of the device losses with the character panel open (debug layer:
+// "PSSetShaderResources: ... does not match device"). The image is skipped; this names it, once
+// per window and texture, so the code that asked for it can be found and fixed.
+static void ReportForeignTexture(ID3D11ShaderResourceView* texture, const ImDrawList* list, const ImDrawCmd* cmd)
+{
+    static std::vector<std::pair<const void*, std::string>> reported;
+    const std::string window = (list != nullptr && list->_OwnerName != nullptr) ? list->_OwnerName : "?";
+    for (const auto& [t, w] : reported)
+        if (t == texture && w == window)
+            return;
+    reported.emplace_back(texture, window);
+
+    UINT width = 0, height = 0;
+    Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+    texture->GetResource(resource.GetAddressOf());
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture2d;
+    if (resource && SUCCEEDED(resource.As(&texture2d)))
+    {
+        D3D11_TEXTURE2D_DESC desc{};
+        texture2d->GetDesc(&desc);
+        width = desc.Width;
+        height = desc.Height;
+    }
+    const std::string path = GetTextureCache().PathOf((ImTextureID)texture);
+    RunLog::Line("ui: *** the interface window '%s' drew a texture of ANOTHER graphics device - skipped ***"
+                 " texture 0x%p, %u x %u, %s, %u index(es) in the rectangle (%.0f, %.0f)-(%.0f, %.0f)",
+                 window.c_str(), static_cast<void*>(texture), width, height,
+                 path.empty() ? "not from the Library's texture cache"
+                              : ("from the Library's texture cache: " + path).c_str(),
+                 cmd != nullptr ? cmd->ElemCount : 0u, cmd != nullptr ? cmd->ClipRect.x : 0.f,
+                 cmd != nullptr ? cmd->ClipRect.y : 0.f, cmd != nullptr ? cmd->ClipRect.z : 0.f,
+                 cmd != nullptr ? cmd->ClipRect.w : 0.f);
+}
+
 int WINAPI wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _In_ LPWSTR lpCmdLine,
     _In_ int nCmdShow)
 {
     SetUnhandledExceptionFilter(UnhandledExceptionHandler);
+    ImGui_ImplDX11_OnForeignTexture = &ReportForeignTexture;
 
     UNREFERENCED_PARAMETER(hPrevInstance);
 

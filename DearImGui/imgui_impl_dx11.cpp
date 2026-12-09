@@ -46,6 +46,31 @@
 #endif
 
 // DirectX11 data
+ImGui_ImplDX11_ForeignTextureFn ImGui_ImplDX11_OnForeignTexture = nullptr;
+
+// GW Observer: true when the texture was made by the device this backend draws with.
+static bool ImGui_ImplDX11_TextureIsOwn(ID3D11ShaderResourceView* texture, ID3D11Device* device)
+{
+    ID3D11Device* owner = nullptr;
+    texture->GetDevice(&owner);
+    if (owner == nullptr)
+        return true;
+    bool own = owner == device;
+    if (!own)
+    {
+        // The same device can be handed out through different interfaces: compare identities.
+        IUnknown* a = nullptr;
+        IUnknown* b = nullptr;
+        owner->QueryInterface(__uuidof(IUnknown), (void**)&a);
+        device->QueryInterface(__uuidof(IUnknown), (void**)&b);
+        own = a != nullptr && a == b;
+        if (a) a->Release();
+        if (b) b->Release();
+    }
+    owner->Release();
+    return own;
+}
+
 struct ImGui_ImplDX11_Data
 {
     ID3D11Device* pd3dDevice;
@@ -280,6 +305,12 @@ void ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data)
 
                 // Bind texture, Draw
                 ID3D11ShaderResourceView* texture_srv = (ID3D11ShaderResourceView*)pcmd->GetTexID();
+                if (texture_srv != nullptr && !ImGui_ImplDX11_TextureIsOwn(texture_srv, bd->pd3dDevice))
+                {
+                    if (ImGui_ImplDX11_OnForeignTexture != nullptr)
+                        ImGui_ImplDX11_OnForeignTexture(texture_srv, cmd_list, pcmd);
+                    continue;
+                }
                 ctx->PSSetShaderResources(0, 1, &texture_srv);
                 ctx->DrawIndexed(pcmd->ElemCount, pcmd->IdxOffset + global_idx_offset, pcmd->VtxOffset + global_vtx_offset);
             }

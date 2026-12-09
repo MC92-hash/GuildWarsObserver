@@ -139,12 +139,25 @@ namespace DX
         // The adapter the current device was created on, as its driver names it ("" before the first device).
         const std::string&      GetAdapterName() const noexcept         { return m_adapterName; }
 
+        // What the whole process uses of that graphics chip's memory - its own (local) and the
+        // system memory it borrows (shared) - and the budget Windows gives the process there.
+        bool QueryVideoMemory(UINT64& localUsage, UINT64& localBudget, UINT64& sharedUsage) const noexcept;
+
+        // GWO_D3D_DEBUG=1: the device is created with Direct3D's debug layer, and what it reports -
+        // invalid calls, objects of another device, two threads in one context - goes into the run
+        // log, at every Present and at a loss. Off by default: the layer costs speed.
+        void LogDebugLayerMessages();
+
     private:
         void CreateFactory();
         void GetHardwareAdapter(IDXGIAdapter1** ppAdapter);
 
         // The graphics chip of the device this object created, as its driver names it.
         std::string                                         m_adapterName;
+
+        // The debug layer's message queue (GWO_D3D_DEBUG), and how often each message id was seen.
+        Microsoft::WRL::ComPtr<ID3D11InfoQueue>             m_infoQueue;
+        std::vector<std::pair<int, int>>                    m_debugMessageCounts;
 
         // Direct3D objects.
         Microsoft::WRL::ComPtr<IDXGIFactory2>               m_dxgiFactory;
