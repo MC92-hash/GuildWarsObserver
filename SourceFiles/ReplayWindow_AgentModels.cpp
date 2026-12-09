@@ -116,8 +116,9 @@ static constexpr int kAgentModelBatchSize = 2;
 // ends of every turn: a turn begins somewhere INSIDE a sampling period, at full speed, and the blend
 // spread that first partial step over the whole period, so a click turn started early and slowly
 // like a keyboard turn. So the first and the last step of a turn are shaped by their neighbours:
-//   - the angle was still before: it holds, then turns at the speed of the step that follows and
-//     lands on the snapshot (or, when nothing follows, in the time the client's law takes);
+//   - the angle was still before: it holds, then lands on the snapshot - along the client's own
+//     curve when the law explains the steps that follow (a click turn: a kick, then easing),
+//     otherwise at the speed of the step that follows (a steady turn toward a cast target);
 //   - the angle is still after: it keeps the speed of the step before and stops early;
 //   - in the middle of a turn: a straight blend.
 // The recorder writes a line only when something changed, so across a longer gap the angle held
@@ -173,12 +174,53 @@ static float InterpolatedFacing(const std::vector<AgentSnapshot>& snaps, int idx
     const float quickest = std::min(size / std::max(kMinTurnSpeed, kTurnGain * size), span);
 
     if (stillBefore) {
-        const float speed = (after && !stillAfter) ? stepSpeed(r1, *after) : 0.f;
-        // Alone between two still angles: the whole turn, in the time the client's law takes.
+        // The client's law, both ways: the time it takes to close an angle, and the angle still
+        // open that long before it closes. Proportional above the knee, the floor speed below.
         const float knee = kMinTurnSpeed / kTurnGain;
-        const float whole = size <= knee ? size / kMinTurnSpeed
-                                         : std::log(size / knee) / kTurnGain + knee / kMinTurnSpeed;
-        start = end - std::clamp(speed > 0.f ? size / speed : whole, quickest, span);
+        auto timeToClose = [&](float angle) {
+            return angle <= knee ? angle / kMinTurnSpeed
+                                 : std::log(angle / knee) / kTurnGain + knee / kMinTurnSpeed;
+        };
+        auto openBefore = [&](float seconds) {
+            return seconds <= knee / kMinTurnSpeed
+                ? kMinTurnSpeed * seconds
+                : knee * std::exp(kTurnGain * (seconds - knee / kMinTurnSpeed));
+        };
+
+        // A click turn: the body chases a heading that jumped. The steps that follow in the same
+        // direction say how far it had to go; the law then says how long ago it began, and the
+        // curve it followed since - a kick, then easing. Kept only when the law also explains
+        // the next step: a turn toward a target during a cast is a steady one and fails that.
+        float whole = size;
+        float nextStep = 0.f, nextGap = 0.f;
+        for (int j = idx + 1; j + 1 < count && j - idx < 9; j++) {
+            const float gap = snaps[j + 1].time - snaps[j].time;
+            if (gap > kHeldGap) break;
+            float step = wrap(snaps[j + 1].rotation - snaps[j].rotation);
+            if (d < 0.f) step = -step;
+            if (step < kSameAngle) break;
+            if (nextGap == 0.f) { nextStep = step; nextGap = gap; }
+            whole += step;
+        }
+        const float left = whole - size;                     // still open at the newer snapshot
+        const float took = timeToClose(whole) - timeToClose(left);
+        bool lawFits = took <= span * 1.25f;
+        if (lawFits && nextGap > 0.f) {
+            const float predicted = left - openBefore(std::max(timeToClose(left) - nextGap, 0.f));
+            lawFits = std::fabs(predicted - nextStep) <= std::max(0.07f, 0.3f * predicted);
+        }
+        if (lawFits) {
+            const float duration = std::min(took, span);
+            if (duration <= 1e-4f || t <= end - duration) return r0.rotation;
+            const float k = std::min((t - (end - duration)) / duration, 1.f);
+            const float open = openBefore(timeToClose(whole) - k * took);
+            return r0.rotation + (d > 0.f ? 1.f : -1.f) * (whole - open);
+        }
+
+        // A steady turn: at the speed of the step that follows, or, alone between two still
+        // angles, in the time the law takes for the whole of it.
+        const float speed = (after && !stillAfter) ? stepSpeed(r1, *after) : 0.f;
+        start = end - std::clamp(speed > 0.f ? size / speed : timeToClose(size), quickest, span);
     } else if (stillAfter) {
         const float speed = before ? stepSpeed(*before, r0) : 0.f;
         if (speed > 0.f) end = start + std::clamp(size / speed, quickest, span);
