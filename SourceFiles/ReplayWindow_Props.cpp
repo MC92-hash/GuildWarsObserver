@@ -70,8 +70,7 @@ void ReplayWindow::SetupAnimatedProp(
     if (!device)
         return;
 
-    // The animation clip may live in a different file than the geometry
-    // (e.g. Druid's Isle vine bridge: geometry 0x29FD, animation 0x21297).
+    // The animation clip may live in a different file than the geometry (animFileHash).
     uint32_t clipFileHash = (animFileHash != 0) ? animFileHash : modelFileHash;
     auto mit = m_hashIndex->find(static_cast<int>(clipFileHash));
     if (mit == m_hashIndex->end() || mit->second.empty())
@@ -399,6 +398,98 @@ void ReplayWindow::SetupDruidGate(int propIndex, const FFNA_ModelFile& modelFile
                  "matrices, door type %d",
                  modelFileHash, propIndex, gate.clip->boneTracks.size(), gate.controller->GetBoneMatrices().size(),
                  kDruidGateDoorType);
+}
+
+// ---------------------------------------------------------------------------
+// Druid's Isle vine bridges: model 0x29FD (10749), props 35 (object 39278, blue side) and 47
+// (object 51238, red side), the pairs the map file's object id -> prop table holds.
+//
+// The model carries its own clip, 425 bones. Segment 0x31D3EDC8 (0.10 - 0.13 s) is the bud: every
+// strand bunched at the anchor end, the leaves at a tenth of their size. The client plays it at map
+// load (recorded door animation 3) and holds it. Segment 0x303419C9 (0.20 - 5.00 s) is the grow:
+// about 17 strands leave the anchor in waves and arch over the gap while the leaves open (scale
+// 0.1 -> 1.0); the client plays it once when a vine seed is planted (door animation 16) and holds
+// its end. No recording has a bridge going back.
+//
+// The same opt-ins as the gates above, for this file only: the raised bone limit, the client's
+// bone parents and the matrix-stack skinning (the leaves' scale keys).
+// ---------------------------------------------------------------------------
+
+namespace
+{
+constexpr uint32_t kDruidBridgeBudSegment = 0x31D3EDC8;
+constexpr uint32_t kDruidBridgeGrowSegment = 0x303419C9;
+constexpr int      kDruidBridgeGrowAnimation = 16;   // the recorded door animation number
+constexpr int      kDruidBridgeBudAnimation = 3;
+} // namespace
+
+void ReplayWindow::SetupDruidBridge(int propIndex, const FFNA_ModelFile& modelFile, uint32_t modelFileHash,
+                                    const std::vector<Mesh>& meshes,
+                                    const std::vector<PerObjectCB>& perObjectCBs,
+                                    const std::vector<int>& meshIds,
+                                    const std::vector<std::vector<int>>& perMeshTexIds,
+                                    PixelShaderType pst, const DirectX::XMFLOAT3& gamePos)
+{
+    if (!m_datManager || !m_hashIndex || !m_mapRenderer)
+        return;
+
+    std::vector<int32_t> parents;
+    if (auto mit = m_hashIndex->find(static_cast<int>(modelFileHash)); mit != m_hashIndex->end() && !mit->second.empty())
+    {
+        const int mftIndex = mit->second.at(0);
+        if (uint8_t* fileData = m_datManager->read_file(mftIndex))
+        {
+            parents = Fa1ClientBoneParents(fileData, m_datManager->get_MFT()[mftIndex].uncompressedSize);
+            delete[] fileData;
+        }
+    }
+
+    auto& animProps = m_mapRenderer->GetAnimatedProps();
+    const size_t before = animProps.size();
+    SetupAnimatedProp(propIndex, modelFile, modelFileHash, meshes, perObjectCBs, meshIds, perMeshTexIds, pst,
+                      kDruidBridgeBudSegment, 2, 0, {}, 0, 0, parents.empty() ? nullptr : &parents,
+                      /*ungroupedAsGroupZero*/ false, /*maxClipBones*/ 1024);
+    if (animProps.size() <= before)
+    {
+        RunLog::Line("doors: *** Druid's Isle bridge 0x%X (prop %d) has no readable clip *** - left static",
+                     modelFileHash, propIndex);
+        return;
+    }
+
+    MapAnimatedProp& bridge = animProps.back();
+    size_t bud = SIZE_MAX, grow = SIZE_MAX;
+    const auto& segs = bridge.clip->animationSegments;
+    for (size_t s = 0; s < segs.size(); s++)
+    {
+        if (segs[s].hash == kDruidBridgeBudSegment) bud = s;
+        if (segs[s].hash == kDruidBridgeGrowSegment) grow = s;
+    }
+    if (bud == SIZE_MAX || grow == SIZE_MAX || parents.size() != bridge.clip->boneTracks.size())
+    {
+        // Not the file this was measured on: the static prop it was stays.
+        for (int mid : bridge.staticMeshIds)
+            m_mapRenderer->GetMeshManager()->SetMeshShouldRender(mid, true);
+        animProps.pop_back();
+        RunLog::Line("doors: *** Druid's Isle bridge 0x%X (prop %d): segments or bone parents missing *** - left static",
+                     modelFileHash, propIndex);
+        return;
+    }
+
+    // Object 39278's door type until ResolveDruidBridges gives each instance its own.
+    bridge.doorType = 26;
+    bridge.closeSegmentIndex = bud;
+    bridge.openSegmentIndex = grow;
+    bridge.controller->SetUseMatrixStackSkinning(true);
+    bridge.controller->SetLooping(false);
+    bridge.controller->SetSegment(bud);
+    bridge.controller->SetTime(static_cast<float>(segs[bud].endTime));
+    bridge.controller->Pause();
+    m_druidBridgeCandidates.push_back({animProps.size() - 1, gamePos, modelFileHash});
+    m_doorAnimPropCount++;
+
+    RunLog::Line("doors: Druid's Isle bridge 0x%X (prop %d) stands as a bud until its seed is planted - %zu bones, "
+                 "%zu skinning matrices",
+                 modelFileHash, propIndex, bridge.clip->boneTracks.size(), bridge.controller->GetBoneMatrices().size());
 }
 
 // ---------------------------------------------------------------------------
@@ -4345,6 +4436,25 @@ void ReplayWindow::DoorStatesAt(float curTime, bool* open) const
         open[29] = (curTime >= 5.0f);
 }
 
+// When a Druid's Isle vine bridge (door type 26 / 27) began to grow at or before `t`, or < 0 while it
+// is a bud: the last of its own recorded door animations up to `t` decides (16 = the grow, 3 = the bud).
+static float DruidBridgeGrowStart(const std::vector<DoorEvent>& events, uint32_t datMapId, uint8_t doorType, float t)
+{
+    float start = -1.0f;
+    for (const DoorEvent& ev : events)
+    {
+        if (ev.time > t)
+            break;
+        if (ev.isState || GetDoorType(datMapId, ev.object_id) != doorType)
+            continue;
+        if (ev.animation_type == kDruidBridgeGrowAnimation)
+            start = ev.time;
+        else if (ev.animation_type == kDruidBridgeBudAnimation)
+            start = -1.0f;
+    }
+    return start;
+}
+
 void ReplayWindow::UpdateDoorAnimations()
 {
     if (!m_mapRenderer || !m_replayCtx.stocLoaded || m_doorAnimPropCount == 0)
@@ -4398,29 +4508,29 @@ void ReplayWindow::UpdateDoorAnimations()
             continue;
         }
 
-        bool isOpen = m_doorTypeOpen[ap.doorType];
-
-        // Procedural grow (Druid's Isle vine bridges): ignore the .dat clip's motion and
-        // just ramp growProgress toward the open/closed target. The renderer blends the
-        // bone palette bind->built by this progress. On seek, snap to the target.
-        if (ap.proceduralGrow)
+        // Druid's Isle vine bridges (SetupDruidBridge), read off the timeline as the gates are: the
+        // bud until this bridge's own vine-seed event, then the grow at real speed, held at its end.
+        if (m_replayCtx.datMapId == 0x1F27A && (ap.doorType == 26 || ap.doorType == 27))
         {
-            float target = isOpen ? 1.0f : 0.0f;
-            float dur = (ap.growDuration > 0.0001f) ? ap.growDuration : 1.5f;
-            if (seeked)
-            {
-                ap.growProgress = target;
-            }
-            else if (ap.growProgress != target)
-            {
-                float step = frameDt / dur;
-                if (ap.growProgress < target)
-                    ap.growProgress = std::min(target, ap.growProgress + step);
-                else
-                    ap.growProgress = std::max(target, ap.growProgress - step);
-            }
+            const auto& segs = ap.clip->animationSegments;
+            if (ap.closeSegmentIndex >= segs.size() || ap.openSegmentIndex >= segs.size())
+                continue;
+            const float growStart = DruidBridgeGrowStart(doorEvents, m_replayCtx.datMapId, ap.doorType, curTime);
+            const size_t seg = growStart < 0.0f ? ap.closeSegmentIndex : ap.openSegmentIndex;
+            const auto& s = segs[seg];
+            const float span = static_cast<float>(s.endTime - s.startTime);
+            const float time = growStart < 0.0f
+                ? static_cast<float>(s.endTime)
+                : static_cast<float>(s.startTime) + std::min((curTime - growStart) * 100000.0f, span);
+            if (ap.controller->GetCurrentSegmentIndex() != seg)
+                ap.controller->SetSegment(seg);
+            if (ap.controller->GetTime() != time)
+                ap.controller->SetTime(time);
+            ap.controller->Pause();
             continue;
         }
+
+        bool isOpen = m_doorTypeOpen[ap.doorType];
 
         bool stateChanged = seeked || (isOpen != prevOpen[ap.doorType]);
 

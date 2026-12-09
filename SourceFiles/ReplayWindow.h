@@ -467,6 +467,15 @@ private:
                         const std::vector<int>& meshIds,
                         const std::vector<std::vector<int>>& perMeshTexIds,
                         PixelShaderType pst);
+    // Druid's Isle vine bridges (0x29FD): a bud until the bridge's own recorded vine-seed event,
+    // then the model's grow (door types 26 / 27, posed by UpdateDoorAnimations). gamePos is the
+    // prop's map position, for ResolveDruidBridges. ReplayWindow_Props.cpp.
+    void SetupDruidBridge(int propIndex, const FFNA_ModelFile& modelFile, uint32_t modelFileHash,
+                          const std::vector<Mesh>& meshes,
+                          const std::vector<PerObjectCB>& perObjectCBs,
+                          const std::vector<int>& meshIds,
+                          const std::vector<std::vector<int>>& perMeshTexIds,
+                          PixelShaderType pst, const DirectX::XMFLOAT3& gamePos);
 
     // Uncharted Isle double-gate setup. Locks the pillar/frame submesh (staticSubmesh)
     // static, animates the open segment (hash 0x303419C9), and drives the second leaf
@@ -1194,7 +1203,8 @@ private:
     // --- Druid's Isle vine bridges (model 0x29FD, two instances). Each grows on its own
     // vine-seed door event, so each needs its own door type. Props carry no game object id,
     // so we record both instances at load and, once guild-lord positions are known, assign
-    // the one nearest the red lord to object 39278's type and the other to 51238's. ---
+    // the one nearest the red lord to object 51238's type (27) and the other to 39278's (26).
+    // The map file's own object id -> prop table agrees: 39278 = prop 35, 51238 = prop 47. ---
     std::vector<FrozenGateCandidate> m_druidBridgeCandidates;
     bool m_druidBridgesResolved = false;
     void ResolveDruidBridges();
