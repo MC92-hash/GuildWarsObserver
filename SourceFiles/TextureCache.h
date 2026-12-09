@@ -26,6 +26,9 @@ public:
     // rather than threading it through the UI layer a second time.
     ID3D11Device* Device() const { return m_device; }
 
+    // The file a texture of this cache was loaded from ("" when it is not one of them).
+    std::string PathOf(ImTextureID texture) const;
+
 private:
     ID3D11Device* m_device = nullptr;
     std::unordered_map<std::string, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> m_cache;

@@ -53,7 +53,13 @@ bool DX::IsDeviceLossResult(HRESULT hr) noexcept
 
 namespace
 {
-#if defined(_DEBUG)
+// GWO_D3D_DEBUG=1 asks a release build for the debug layer too (DeviceResources::LogDebugLayerMessages).
+[[maybe_unused]] bool DebugLayerRequested() noexcept
+{
+    static const bool requested = GetEnvironmentVariableA("GWO_D3D_DEBUG", nullptr, 0) > 0;
+    return requested;
+}
+
 // Check for SDK Layer support.
 inline bool SdkLayersAvailable() noexcept
 {
@@ -70,7 +76,6 @@ inline bool SdkLayersAvailable() noexcept
 
     return SUCCEEDED(hr);
 }
-#endif
 
 inline DXGI_FORMAT NoSRGB(DXGI_FORMAT fmt) noexcept
 {
@@ -127,6 +132,15 @@ void DeviceResources::CreateDeviceResources()
     else
     {
         OutputDebugStringA("WARNING: Direct3D Debug Device is not available\n");
+    }
+#else
+    if (DebugLayerRequested())
+    {
+        if (SdkLayersAvailable())
+            creationFlags |= D3D11_CREATE_DEVICE_DEBUG;
+        else
+            RunLog::Line("device: GWO_D3D_DEBUG is set, but Direct3D's debug layer is not installed (the"
+                         " Windows optional feature 'Graphics Tools')");
     }
 #endif
 
@@ -278,6 +292,25 @@ void DeviceResources::CreateDeviceResources()
         }
     }
 #endif
+
+    if (creationFlags & D3D11_CREATE_DEVICE_DEBUG)
+    {
+        ComPtr<ID3D11InfoQueue> queue;
+        if (SUCCEEDED(device.As(&queue)))
+        {
+            // Warnings, errors and corruption only: the information messages are every object's
+            // creation and release.
+            D3D11_MESSAGE_SEVERITY quiet[] = {D3D11_MESSAGE_SEVERITY_INFO, D3D11_MESSAGE_SEVERITY_MESSAGE};
+            D3D11_INFO_QUEUE_FILTER filter = {};
+            filter.DenyList.NumSeverities = static_cast<UINT>(std::size(quiet));
+            filter.DenyList.pSeverityList = quiet;
+            queue->PushStorageFilter(&filter);
+            m_infoQueue = queue;
+            m_debugMessageCounts.clear();
+            RunLog::Line("device: Direct3D's debug layer is ON for device 0x%p - its warnings and errors"
+                         " follow as 'd3d debug:' lines", static_cast<void*>(device.Get()));
+        }
+    }
 
     ThrowIfFailed(device.As(&m_d3dDevice));
     ThrowIfFailed(context.As(&m_d3dContext));
@@ -624,6 +657,8 @@ void DeviceResources::HandleDeviceLost()
     // Where the program was when the loss was NOTICED. The GPU runs behind the CPU, so the work
     // that hung was handed over earlier - usually within the last frame or two - but this is still
     // the frame it belonged to, and the log lines just above say what that frame first drew.
+    LogDebugLayerMessages();
+
     const std::string crumb = RunLog::Read();
     RunLog::Line("device: the lost device 0x%p was on '%s'; the last step the program reported was %s",
                  static_cast<void*>(m_d3dDevice.Get()), m_adapterName.c_str(),
@@ -632,9 +667,76 @@ void DeviceResources::HandleDeviceLost()
     RunLog::Line("device: not rebuilding - the program stops drawing and ends after the loss");
 }
 
+void DeviceResources::LogDebugLayerMessages()
+{
+    if (!m_infoQueue)
+        return;
+
+    const UINT64 dropped = m_infoQueue->GetNumMessagesDiscardedByMessageCountLimit();
+    const UINT64 stored = m_infoQueue->GetNumStoredMessages();
+    std::vector<char> buffer;
+    for (UINT64 i = 0; i < stored; ++i)
+    {
+        SIZE_T length = 0;
+        if (FAILED(m_infoQueue->GetMessage(i, nullptr, &length)) || length == 0)
+            continue;
+        buffer.resize(length);
+        auto* message = reinterpret_cast<D3D11_MESSAGE*>(buffer.data());
+        if (FAILED(m_infoQueue->GetMessage(i, message, &length)))
+            continue;
+
+        const int id = static_cast<int>(message->ID);
+        auto it = std::find_if(m_debugMessageCounts.begin(), m_debugMessageCounts.end(),
+                               [id](const auto& e) { return e.first == id; });
+        if (it == m_debugMessageCounts.end())
+            it = m_debugMessageCounts.insert(m_debugMessageCounts.end(), {id, 0});
+        const int seen = ++it->second;
+
+        // The same complaint every frame would bury everything else: five of each, then a note.
+        // Corruption is always written - it is what precedes a removed device.
+        const bool corruption = message->Severity == D3D11_MESSAGE_SEVERITY_CORRUPTION;
+        const char* severity = corruption ? "CORRUPTION"
+                               : message->Severity == D3D11_MESSAGE_SEVERITY_ERROR ? "ERROR"
+                                                                                    : "warning";
+        if (seen <= 5 || corruption)
+            RunLog::Line("d3d debug: %s, message %d (seen %d time(s)), device 0x%p: %s", severity, id, seen,
+                         static_cast<void*>(m_d3dDevice.Get()),
+                         message->pDescription != nullptr ? message->pDescription : "");
+        else if (seen == 6)
+            RunLog::Line("d3d debug: message %d keeps coming - not written again", id);
+    }
+    m_infoQueue->ClearStoredMessages();
+    if (dropped > 0)
+        RunLog::Line("d3d debug: %llu message(s) were dropped because the queue was full",
+                     static_cast<unsigned long long>(dropped));
+}
+
+bool DeviceResources::QueryVideoMemory(UINT64& localUsage, UINT64& localBudget,
+                                       UINT64& sharedUsage) const noexcept
+{
+    if (!m_d3dDevice)
+        return false;
+    ComPtr<IDXGIDevice> dxgiDevice;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIAdapter3> adapter3;
+    if (FAILED(m_d3dDevice.As(&dxgiDevice)) || FAILED(dxgiDevice->GetAdapter(adapter.GetAddressOf())) ||
+        FAILED(adapter.As(&adapter3)))
+        return false;
+    DXGI_QUERY_VIDEO_MEMORY_INFO local{}, shared{};
+    if (FAILED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) ||
+        FAILED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &shared)))
+        return false;
+    localUsage = local.CurrentUsage;
+    localBudget = local.Budget;
+    sharedUsage = shared.CurrentUsage;
+    return true;
+}
+
 // Present the contents of the swap chain to the screen.
 void DeviceResources::Present()
 {
+    LogDebugLayerMessages();
+
     HRESULT hr = E_FAIL;
     if (m_options & c_AllowTearing)
     {

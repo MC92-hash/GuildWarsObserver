@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ReplayWindow.h"
 #include "ReplayWindow_Internal.h"
+#include "RunLog.h"
 
 // ---------------------------------------------------------------------------
 // The character panel's portrait: the player standing in the gap between the weapon sets and the
@@ -71,10 +72,14 @@ ImTextureID ReplayWindow::RequestCharacterPortrait(int panelUid, int agentId, in
     CharacterPortrait& p = m_characterPortraits[panelUid];
     p.fallbackMainId = fallbackMainId;
     p.fallbackOffId = fallbackOffId;
+    const auto now = std::chrono::steady_clock::now();
+    if (p.openedAt == std::chrono::steady_clock::time_point{})
+        p.openedAt = now;
     if (p.agentId != agentId)
     {
         // Another player: another rig, another pose, and his own facing.
         p.agentId = agentId;
+        p.agentSince = now;
         p.controller.reset();
         p.controllerModelHash = 0;
         p.rendered = false;
@@ -89,6 +94,7 @@ ImTextureID ReplayWindow::RequestCharacterPortrait(int panelUid, int agentId, in
 
     if (p.width != width || p.height != height || !p.srv)
     {
+        ++p.resizes;
         p.color.Reset(); p.rtv.Reset(); p.srv.Reset(); p.depth.Reset(); p.dsv.Reset();
         p.rendered = false;
         p.width = width;
@@ -120,6 +126,30 @@ ImTextureID ReplayWindow::RequestCharacterPortrait(int panelUid, int agentId, in
     }
 
     return p.rendered ? (ImTextureID)p.srv.Get() : ImTextureID{};
+}
+
+// WHAT WAS ON SCREEN WHEN THE DEVICE WENT. A loss with the character panel open has happened
+// minutes after the panel was opened, on a paused replay (2026-12-09), so the panel's age and the
+// player it shows are what tell one occurrence from the next.
+void ReplayWindow::LogStateAtDeviceLoss() const
+{
+    const auto now = std::chrono::steady_clock::now();
+    const auto secondsSince = [&](std::chrono::steady_clock::time_point t) {
+        return t == std::chrono::steady_clock::time_point{}
+                   ? -1.0
+                   : std::chrono::duration<double>(now - t).count();
+    };
+    RunLog::Line("device:   replay '%s' at %.1f s of the match, %s; %zu character panel portrait(s)",
+                 m_matchMeta.folder_name.c_str(), m_debugTimeline,
+                 m_replayCtx.isPlaying ? "playing" : "paused", m_characterPortraits.size());
+    for (const auto& [uid, p] : m_characterPortraits)
+    {
+        RunLog::Line("device:     portrait of panel %d: agent %d '%s', panel open %.1f s, this player"
+                     " shown %.1f s, %d x %d texels (target built %d time(s)), %s",
+                     uid, p.agentId, GetAgentDisplayName(m_replayCtx, p.agentId).c_str(),
+                     secondsSince(p.openedAt), secondsSince(p.agentSince), p.width, p.height, p.resizes,
+                     p.rendered ? "drawn" : "not drawn yet");
+    }
 }
 
 void ReplayWindow::ReleaseCharacterPortraits()

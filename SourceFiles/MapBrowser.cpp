@@ -1032,6 +1032,8 @@ void MapBrowser::Tick()
     if (StopAfterDeviceLoss())
         return;
 
+    LogVideoMemory(false);
+
     // Check if extraction is in progress; if so, don't skip frames
     bool is_extracting = !m_mft_indices_to_extract.empty() || !m_mft_indices_to_extract_textures.empty();
 
@@ -3137,6 +3139,12 @@ bool MapBrowser::StopAfterDeviceLoss()
         return true;
     m_deviceLossHandled = true;
 
+    // What was going on, before anything else happens: the memory, and what each replay showed.
+    LogVideoMemory(true);
+    for (const auto& rw : m_replay_windows)
+        if (rw)
+            rw->LogStateAtDeviceLoss();
+
     // A batch or hidden test run has nobody to tell and nothing to come back to: it just ends.
     const bool restart = !m_attrBatch.active && !UrlProtocol::QuietTestInstance();
     RunLog::Line("device: a graphics device was lost - drawing stops and the program %s",
@@ -3165,6 +3173,50 @@ bool MapBrowser::StopAfterDeviceLoss()
     else
         PostQuitMessage(0);
     return true;
+}
+
+// A LEAK SHOWS AS A CLIMB. A device lost minutes after the character panel was opened, on a paused
+// replay, is what a slow build-up of the chip's memory would look like - or not; this says which.
+// Windows' budget is the process's share of the chip's own memory: past it, the driver starts
+// moving things out, and far past it, allocations fail.
+void MapBrowser::LogVideoMemory(bool atLoss)
+{
+    const auto now = std::chrono::steady_clock::now();
+    if (!atLoss && now < m_vramNextSample)
+        return;
+    m_vramNextSample = now + std::chrono::seconds(10);
+
+    UINT64 local = 0, budget = 0, shared = 0;
+    if (!m_deviceResources || !m_deviceResources->QueryVideoMemory(local, budget, shared))
+    {
+        if (atLoss)
+            RunLog::Line("gpu memory: could not be read at the loss");
+        return;
+    }
+    m_vramPeak = std::max(m_vramPeak, local);
+
+    const UINT64 moved = local > m_vramLastLogged ? local - m_vramLastLogged : m_vramLastLogged - local;
+    if (!atLoss && moved < (32ull << 20) && now - m_vramLastLine < std::chrono::seconds(60))
+        return;
+
+    size_t windows = 0, portraits = 0;
+    for (const auto& rw : m_replay_windows)
+        if (rw)
+        {
+            ++windows;
+            portraits += rw->OpenCharacterPortraits();
+        }
+    const long long delta = static_cast<long long>(local >> 20) - static_cast<long long>(m_vramLastLogged >> 20);
+    RunLog::Line("gpu memory: %llu MB of the chip's own memory in use (%+lld MB since the last line, peak"
+                 " %llu MB, budget %llu MB), %llu MB of shared memory; %zu replay window(s), %zu character"
+                 " portrait(s)%s",
+                 static_cast<unsigned long long>(local >> 20), m_vramLastLogged ? delta : 0LL,
+                 static_cast<unsigned long long>(m_vramPeak >> 20),
+                 static_cast<unsigned long long>(budget >> 20),
+                 static_cast<unsigned long long>(shared >> 20), windows, portraits,
+                 atLoss ? " - at the device loss" : "");
+    m_vramLastLogged = local;
+    m_vramLastLine = now;
 }
 
 void MapBrowser::NotifyReplayWindowsReplayCameraFovChanged()

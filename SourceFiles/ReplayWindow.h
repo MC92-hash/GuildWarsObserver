@@ -249,6 +249,12 @@ public:
     void OnDeviceLost() override;
     void OnDeviceRestored() override;
 
+    // Into the run log when a graphics device is lost: the match, the moment, playing or paused,
+    // and every character panel portrait with its player and how long it has been open
+    // (ReplayWindow_CharacterPortrait.cpp).
+    void LogStateAtDeviceLoss() const;
+    size_t OpenCharacterPortraits() const { return m_characterPortraits.size(); }
+
     void OnWindowSizeChanged(int width, int height);
     void OnDestroy();
 
@@ -757,6 +763,9 @@ private:
         uint32_t controllerModelHash = 0;   // the rig the controller was set up for
         uint32_t controllerHeldTypes = 0;   // the item types (main << 16 | off) its stance is for
         std::chrono::steady_clock::time_point lastTick{};
+        std::chrono::steady_clock::time_point openedAt{};    // a panel first asked for it
+        std::chrono::steady_clock::time_point agentSince{};  // it started showing this player
+        int resizes = 0;                                     // its target rebuilt for a new size
 
         // His first weapon set, held when the recording has nothing in his hands at this moment.
         uint16_t fallbackMainId = 0, fallbackOffId = 0;
@@ -2863,7 +2872,8 @@ private:
     void DrawPartyEffectStrip(int agentId, float anchorX, bool toLeft, float rowY, float rowH, float clipY0, float clipY1);
     // `usedAt`: the instant whose rank the green numbers read (a signet can scale on another
     // attribute for a while); negative = the replay's current time.
-    void DrawGameSkillTooltip(int skillId, int agentId, const SkillCooldownState* cd, float usedAt = -1.f);
+    void DrawGameSkillTooltip(int skillId, int agentId, const SkillCooldownState* cd, float usedAt = -1.f,
+                              bool rankNote = false);
     void DrawFocusHudHealthBar(const AgentReplayData& ard, ImVec2 b0, ImVec2 b1, float scale);
     void DrawFocusHudEnergyBar(const AgentReplayData& ard, ImVec2 b0, ImVec2 b1, float scale);
     // Energy tooltips (ReplayWindow_Energy.cpp): the bar's, the confidence lamp's, and the
