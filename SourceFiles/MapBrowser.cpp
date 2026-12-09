@@ -3022,6 +3022,25 @@ void MapBrowser::StartAttrBatchFromEnv()
         ReplayWindow::s_tourShotDir = std::filesystem::path(tourShot);
         RunLog::Line("tour-shot: each match pictures the replay tour in '%s'", tourShot);
     }
+
+    // GWO_CHARACTER_SHOT=<folder>[|<match seconds>[|<party slot>]]: each window also pictures a character
+    // panel (ReplayWindow_CharacterPanel.cpp).
+    char characterShot[MAX_PATH] = {};
+    if (m_attrBatch.active &&
+        GetEnvironmentVariableA("GWO_CHARACTER_SHOT", characterShot, (DWORD)sizeof(characterShot)) > 0)
+    {
+        std::string spec = characterShot;
+        const size_t bar = spec.find('|');
+        if (bar != std::string::npos)
+        {
+            ReplayWindow::s_characterShotAt = std::strtof(spec.c_str() + bar + 1, nullptr);
+            if (const size_t bar2 = spec.find('|', bar + 1); bar2 != std::string::npos)
+                ReplayWindow::s_characterShotSlot = std::atoi(spec.c_str() + bar2 + 1);
+            spec.resize(bar);
+        }
+        ReplayWindow::s_characterShotDir = std::filesystem::path(spec);
+        RunLog::Line("character-shot: each match pictures a character panel in '%s'", spec.c_str());
+    }
     RunLog::Line("attr-batch: %zu match folder(s) listed in '%s'", m_attrBatch.folders.size(), listPath);
 }
 
@@ -3049,7 +3068,7 @@ void MapBrowser::ProcessAttrBatch()
             const bool done = m_attrBatch.mapPictures
                 ? rw->MapImageCaptureTried()
                 : rw->AttributesDeduced() && rw->ClipSelfTestDone() && rw->SoundSelfTestDone() &&
-                  rw->CommsSelfTestDone() && rw->TourShotDone();
+                  rw->CommsSelfTestDone() && rw->TourShotDone() && rw->CharacterShotDone();
             if (!done && !rw->LoadFailed() && secs < 600.0)
                 return;
             RunLog::Line("attr-batch: closing '%s' - %s after %.0f s",

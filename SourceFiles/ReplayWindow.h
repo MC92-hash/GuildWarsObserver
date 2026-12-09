@@ -244,6 +244,12 @@ public:
     // tour's card and every step there, then reports done.
     static inline std::filesystem::path s_tourShotDir;
     bool TourShotDone() const { return s_tourShotDir.empty() || m_tourShotStage >= 99; }
+    // DEV TOOL (GWO_CHARACTER_SHOT=<folder>[|<match seconds>[|<party slot>]], ReplayWindow_CharacterPanel.cpp):
+    // each window pictures a character panel, then reports done.
+    static inline std::filesystem::path s_characterShotDir;
+    static inline float s_characterShotAt = 200.f;
+    static inline int s_characterShotSlot = 1;
+    bool CharacterShotDone() const { return s_characterShotDir.empty() || m_characterShotStage >= 99; }
 
     // IDeviceNotify
     void OnDeviceLost() override;
@@ -327,6 +333,13 @@ private:
     std::filesystem::path m_tourShotPath;
     void ProcessTourShot();
     void SaveTourShot();
+    int m_characterShotStage = 0;       // GWO_CHARACTER_SHOT (ReplayWindow_CharacterPanel.cpp)
+    int m_characterShotUid = -1;
+    double m_characterShotAt = 0.0;
+    bool m_characterShotPending = false;
+    std::filesystem::path m_characterShotPath;
+    void ProcessCharacterShot();
+    void SaveCharacterShot();
     // The replay tour's steps that put something on screen (ReplayWindow_Tour.cpp): done as the step
     // opens, undone as it closes, so the window is left as the viewer had it.
     void RegisterTourActions();
@@ -758,6 +771,9 @@ private:
         std::string exportMessage;
         bool   exportOk = false;
         double exportAt = -100.0;
+        // The weapon combinations table: the whole match or up to the playhead, and its order.
+        bool weaponsWholeMatch = true;
+        bool weaponsByDamage   = false;
     };
     std::vector<CharacterPanelInstance> m_characterPanels;
     int  m_nextCharacterPanelUid = 1;
@@ -2807,6 +2823,30 @@ private:
     // The focused-player HUD follows the camera while the panel follows whatever was clicked,
     // so the two need separate caches or they rebuild each other's sets every frame.
     PlayerWeaponSets m_hudWeaponSets;
+
+    // The character panel's weapon combinations (ReplayWindow_CharacterPanel.cpp): BuildWeaponSets'
+    // list for one player, with how long each set was in his hands and the damage he took meanwhile.
+    // Built once per player; a time is answered by binary search, never by a rescan.
+    struct WeaponSetTimeline {
+        int    agentId = -1;
+        size_t snapshotCount = 0, ledgerLines = 0, bundleCarriers = 0;   // what it was built from
+        int    ledgerState = -1;
+        PlayerWeaponSets sets;
+        // [0] unknown equipment, [k + 1] sets.sets[k]: the stretches counted for it (time order) with
+        // the time before each, and the damage taken with it in hand (time order) with running sums.
+        struct Bucket {
+            std::vector<float> t0, t1, timeBefore;
+            std::vector<float> hitT;
+            std::vector<long long> damageThrough;
+        };
+        std::vector<Bucket> buckets;
+        std::vector<std::pair<float, int>> held;   // (time, bucket) at every change of hands
+        int   BucketAt(float t) const;
+        float TimeUpTo(int bucket, float t) const;
+        long long DamageUpTo(int bucket, float t) const;
+    };
+    std::unordered_map<int, WeaponSetTimeline> m_weaponSetTimelines;
+    const WeaponSetTimeline& WeaponSetTimelineFor(int agentId);
 
     struct PipSkillStat {
         int   skillId     = 0;

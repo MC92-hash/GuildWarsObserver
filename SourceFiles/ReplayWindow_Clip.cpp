@@ -1464,6 +1464,7 @@ void ReplayWindow::RenderImGuiWithClipCapture(ImDrawData* drawData)
         if (m_clipSelfTestShotPending) SaveClipSelfTestShot();
         if (CommsShotPending()) SaveCommsShot();
         if (m_tourShotPending) SaveTourShot();
+        if (m_characterShotPending) SaveCharacterShot();
         return;
     }
 
