@@ -78,10 +78,11 @@ namespace Footprints { struct State; }
 namespace ReplaySounds { class State; }
 // A team's voice recording played beside the replay (ReplayWindow_Comms.cpp): opaque too.
 namespace Comms { struct GameModel; struct LaneState; }
+// GW's compass ground, baked once per map (ReplayWindow_Compass.h).
+struct CompassGround;
 // A match written while it is watched (LiveSource.h, ReplayWindow_Live.cpp).
 class ILiveSource;
 struct LiveAppended;
-struct LiveCompassGround;
 struct LiveSelectionRing;
 // Opaque declaration: gives a complete type for storage without dragging xaudio2.h in here.
 // The enumerators themselves are only named in the .cpp files that include SpatialAudioEngine.h.
@@ -2209,14 +2210,13 @@ private:
     // The skill queue: the player's queued slot (-1 none) and its press time, the sparkle's phase.
     int LiveQueuedSlot();
     float m_liveQueuedSince = 0.f;
-    // GW's compass, top right in a live match (ReplayWindow_Live.cpp): the game's three-layer model
-    // (frame 143016, cardinal ring 143015, glass 143017) and its markers (50465, 50466).
+    // GW's compass, top right in a live match (ReplayWindow_Live.cpp): the shared compass
+    // (DrawCompass, ReplayWindow_Compass.cpp) round the player, with the live colours, the target's
+    // outline and the self-test's report.
     void DrawLiveCompass();
     bool m_liveReportCompass = false;   // the source asked: report what the next frame's compass draws
-    // The compass's ground (CompassMap: the map's own image, else its part of the continent's world
-    // map, else the tiled 9153), baked once per map; and GW's selection ring under the target (AvSelect
-    // art 1: texture 9089 twice, breathing), a terrain decal drawn before the characters.
-    std::shared_ptr<LiveCompassGround> m_liveCompassGround;
+    // GW's selection ring under the target (AvSelect art 1: texture 9089 twice, breathing), a terrain
+    // decal drawn before the characters.
     std::shared_ptr<LiveSelectionRing> m_liveSelectionRing;
     std::string m_liveRingReport;       // what the last frame's selection ring drew (the compass report adds it)
     void DrawLiveSelectionRing();
@@ -2753,6 +2753,42 @@ private:
     void InitMinimapResources();
     void RenderMinimap();
     void DrawMinimapPanel();
+
+    // --- GW's compass (ReplayWindow_Compass.cpp) ---
+    // The game's three-layer model (frame 143016, cardinal ring 143015, glass 143017) over the map's
+    // compass ground, and the agents' markers (50465, outline 50466). The replay draws it round the
+    // followed player (DrawReplayCompass, beside the minimap, not instead of it); a live window draws
+    // it round its own player.
+    struct CompassAgentPos { float x = 0.f, y = 0.f; bool dead = false; };   // recorded (x, y)
+    struct CompassMarkStyle
+    {
+        ImU32 colour = 0;
+        bool  foe = false;          // the foe passes (dead foes, living foes)
+        bool  spiritKind = false;   // the triangle pass: spirits, minions, NPCs
+    };
+    struct CompassView
+    {
+        ImDrawList* dl = nullptr;
+        ImVec2 topLeft{};
+        float side = 0.f;                     // the model's side on the screen, in pixels
+        int   centreId = -1;
+        float centreX = 0.f, centreY = 0.f;   // the centre agent's recorded (x, y)
+        float cameraYaw = 0.f;                // the follow camera's yaw: up the compass is its forward
+        int   targetId = -1;                  // outlined; -1 none
+        // An agent's place and state at the frame's time; false leaves it off the compass.
+        std::function<bool(int id, const AgentReplayData& ard, CompassAgentPos& at)> place;
+        std::function<CompassMarkStyle(const AgentReplayData& ard, bool dead)> style;
+        std::string* report = nullptr;        // when set: what was drawn is appended, one entry per marker
+    };
+    void DrawCompass(const CompassView& v);
+    // Bakes the map's compass ground once (its own image, else its part of the continent's world map,
+    // else the tiled 9153). Returns true on the call that tried; `baked` receives the image when made.
+    // `keepBase`: keep it for a later rebake from the map's render (a map with no compass art).
+    bool EnsureCompassGround(const char* who, bool keepBase, std::vector<uint32_t>* baked);
+    void DrawReplayCompass();
+    std::shared_ptr<CompassGround> m_compassGround;
+    bool m_showCompass       = true;    // persisted as the panel "compass" (visibility and place)
+    bool m_replayCompassOff  = false;   // a window that draws its own compass (live mode) sets it
     // Saves the whole map from above once per map, for the Library's Map tab.
     void CaptureTopDownMapImage();
     bool m_mapImageCaptureTried = false;
