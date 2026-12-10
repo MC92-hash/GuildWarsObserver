@@ -1041,6 +1041,12 @@ void ReplayWindow::DrawRibbonToolbar()
               "profession icons can each be toggled on or off, and you can "
               "scroll the mouse wheel over it to zoom in or out.",
               hk.toggleMinimap),
+            T(Ico::MapGrid, "Compass", m_showCompass,
+              TexIcon{ "Toolbar\\Compass.png", ImVec4(0, 0, 0, 0), 1.18f },
+              "Show or hide Guild Wars' compass while the camera follows a player: "
+              "the map round that player as the game shows it, turning with the camera, "
+              "with every agent within 4500 units as a dot (spirits and minions as "
+              "triangles) in the game's own colours. Drag it to move it."),
         } });
 
         groups.push_back({ "Panels", {

@@ -239,6 +239,7 @@ void ReplayWindow::RegisterPanelLayout()
     m_panelLayout.RegisterPanel("agent_names",     "Agent Names",          &m_showNameFilterPanel,  false, true);
     m_panelLayout.RegisterPanel("split_camera",    "Split Camera",         &m_pipEnabled,           false, true);
     m_panelLayout.RegisterPanel("minimap",         "Minimap",              &m_minimapEnabled,       false, true);
+    m_panelLayout.RegisterPanel("compass",         "Compass",              &m_showCompass,          true,  true);
     m_panelLayout.RegisterPanel("notepad",         "Match Notepad",        &m_showNotepad,          false, true);
     m_panelLayout.RegisterPanel("draw_toolbar",    "Drawing Toolbar",      &m_annotationMgr.toolbar_visible, false, true);
     m_panelLayout.RegisterPanel("bookmarks",       "Bookmarks",            &m_annotationMgr.bookmarks_visible, false, true);
@@ -7625,6 +7626,7 @@ void ReplayWindow::DrawImGuiOverlay()
     DrawNameFilterPanel();
     DrawPiPPanel();
     DrawMinimapPanel();
+    DrawReplayCompass();
 
     {
         auto lutGetter = [this](HeatmapPalette p) -> ID3D11ShaderResourceView* {

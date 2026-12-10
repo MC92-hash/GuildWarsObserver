@@ -78,6 +78,8 @@ namespace Footprints { struct State; }
 namespace ReplaySounds { class State; }
 // A team's voice recording played beside the replay (ReplayWindow_Comms.cpp): opaque too.
 namespace Comms { struct GameModel; struct LaneState; }
+// GW's compass ground, baked once per map (ReplayWindow_Compass.h).
+struct CompassGround;
 // Opaque declaration: gives a complete type for storage without dragging xaudio2.h in here.
 // The enumerators themselves are only named in the .cpp files that include SpatialAudioEngine.h.
 enum class SoundLogCategory : uint8_t;
@@ -2592,6 +2594,40 @@ private:
     void InitMinimapResources();
     void RenderMinimap();
     void DrawMinimapPanel();
+
+    // --- GW's compass (ReplayWindow_Compass.cpp) ---
+    // The game's three-layer model (frame 143016, cardinal ring 143015, glass 143017) over the map's
+    // compass ground, and the agents' markers (50465, outline 50466). The replay draws it round the
+    // followed player (DrawReplayCompass, beside the minimap, not instead of it).
+    struct CompassAgentPos { float x = 0.f, y = 0.f; bool dead = false; };   // recorded (x, y)
+    struct CompassMarkStyle
+    {
+        ImU32 colour = 0;
+        bool  foe = false;          // the foe passes (dead foes, living foes)
+        bool  spiritKind = false;   // the triangle pass: spirits, minions, NPCs
+    };
+    struct CompassView
+    {
+        ImDrawList* dl = nullptr;
+        ImVec2 topLeft{};
+        float side = 0.f;                     // the model's side on the screen, in pixels
+        int   centreId = -1;
+        float centreX = 0.f, centreY = 0.f;   // the centre agent's recorded (x, y)
+        float cameraYaw = 0.f;                // the follow camera's yaw: up the compass is its forward
+        int   targetId = -1;                  // outlined; -1 none
+        // An agent's place and state at the frame's time; false leaves it off the compass.
+        std::function<bool(int id, const AgentReplayData& ard, CompassAgentPos& at)> place;
+        std::function<CompassMarkStyle(const AgentReplayData& ard, bool dead)> style;
+        std::string* report = nullptr;        // when set: what was drawn is appended, one entry per marker
+    };
+    void DrawCompass(const CompassView& v);
+    // Bakes the map's compass ground once (its own image, else its part of the continent's world map,
+    // else the tiled 9153). Returns true on the call that tried; `baked` receives the image when made.
+    // `keepBase`: keep it for a later rebake from the map's render (a map with no compass art).
+    bool EnsureCompassGround(const char* who, bool keepBase, std::vector<uint32_t>* baked);
+    void DrawReplayCompass();
+    std::shared_ptr<CompassGround> m_compassGround;
+    bool m_showCompass       = true;    // persisted as the panel "compass" (visibility and place)
     // Saves the whole map from above once per map, for the Library's Map tab.
     void CaptureTopDownMapImage();
     bool m_mapImageCaptureTried = false;

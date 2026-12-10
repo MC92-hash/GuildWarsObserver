@@ -879,6 +879,9 @@
     <ClCompile Include="$(GwoPrivateDir)\SourceFiles\Meta\MetaSelftest.cpp">
       <Filter>GUI</Filter>
     </ClCompile>
+    <ClCompile Include="SourceFiles\ReplayWindow_Compass.cpp">
+      <Filter>GUI</Filter>
+    </ClCompile>
     <ClCompile Include="$(GwoPrivateDir)\SourceFiles\Character\Wardrobe\WardrobeApp.cpp">
       <Filter>GUI</Filter>
     </ClCompile>
