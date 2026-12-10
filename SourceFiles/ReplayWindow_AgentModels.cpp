@@ -123,8 +123,7 @@ static constexpr int kAgentModelBatchSize = 2;
 //   - in the middle of a turn: a straight blend.
 // The recorder writes a line only when something changed, so across a longer gap the angle held
 // until the last sampling period before the newer line. It keeps no state between frames.
-// everyTick: the live sim writes every tick it turns and blends across the whole span.
-static float InterpolatedFacing(const std::vector<AgentSnapshot>& snaps, int idx, float t, bool everyTick)
+static float InterpolatedFacing(const std::vector<AgentSnapshot>& snaps, int idx, float t)
 {
     auto wrap = [](float a) {
         while (a > XM_PI) a -= XM_2PI;
@@ -136,12 +135,6 @@ static float InterpolatedFacing(const std::vector<AgentSnapshot>& snaps, int idx
     if (idx + 1 >= count) return r0.rotation;
     const AgentSnapshot& r1 = snaps[idx + 1];
     const float d = wrap(r1.rotation - r0.rotation);
-
-    if (everyTick) {
-        const float span = r1.time - r0.time;
-        if (span <= 1e-4f) return r0.rotation;
-        return r0.rotation + d * std::clamp((t - r0.time) / span, 0.f, 1.f);
-    }
 
     constexpr float kSamplePeriod = 0.1f;    // the recorder's snapshot interval
     constexpr float kHeldGap = 0.15f;        // no line for longer than this: nothing changed meanwhile
@@ -2058,7 +2051,7 @@ void ReplayWindow::DrawAgentModels()
         ard.currentLOD = 2;
 
         // The facing, between the two snapshots around this moment (see InterpolatedFacing).
-        const float rotRad = InterpolatedFacing(ard.snapshots, snapIdx, m_debugTimeline, false);
+        const float rotRad = InterpolatedFacing(ard.snapshots, snapIdx, m_debugTimeline);
 
         // Scale: FFNA models are already in game units; only apply the GW NPC adjustment
         auto hashIt = m_agentFileHashCache.find(slotKey);
